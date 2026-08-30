@@ -1,4 +1,4 @@
-"""
+﻿"""
 app.py
 Panel de Riesgo Financiero Peruano -- LSTM multi-task
 Todas las entidades SBS | Ventanas de 6 meses | Salida dual (score + clase)
@@ -795,7 +795,6 @@ def obtener_modelo_entrenado(n_entidades: int, _X_sc, _y_cont, _y_cls):
 
     X_tr, X_te, yc_tr, yc_te, yk_tr, yk_te = train_test_split(
         X, y_cont, y_cls, test_size=0.2, random_state=42,
-        stratify=y_cls if len(np.unique(y_cls)) > 1 else None,
     )
 
     modelo = _construir_lstm()
@@ -1032,7 +1031,7 @@ with tab_datos:
         df_macro_g.style.format(
             {c: "{:.4f}" for c in FEATURES_MACRO if c in df_macro_g.columns}
         ),
-        use_container_width=True, height=260,
+        width='stretch', height=260,
     )
 
     st.divider()
@@ -1055,7 +1054,7 @@ with tab_datos:
         df_rat_disp.style.format(
             {f: "{:.3f}" for f in FEATURES_MICRO if f in df_rat_disp.columns}
         ),
-        use_container_width=True, height=380,
+        width='stretch', height=380,
     )
 
     m1, m2, m3 = st.columns(3)
@@ -1074,7 +1073,7 @@ with tab_datos:
     if tipo_filtro_c != "Todos" and "tipo_entidad" in df_cl_disp.columns:
         df_cl_disp = df_cl_disp[df_cl_disp["tipo_entidad"] == tipo_filtro_c]
 
-    st.dataframe(df_cl_disp, use_container_width=True, height=340)
+    st.dataframe(df_cl_disp, width='stretch', height=340)
 
     # Distribucion de clasificaciones
     cont_cls = (
@@ -1092,7 +1091,7 @@ with tab_datos:
         xaxis_title="Clasificacion", yaxis_title="Entidades",
         height=260, margin=dict(t=40, b=36, l=36, r=16),
     )
-    st.plotly_chart(fig_dist, use_container_width=True)
+    st.plotly_chart(fig_dist, width='stretch')
 
 
 # =========================================================================
@@ -1145,14 +1144,14 @@ with tab_metod:
                     "Entrada X[:,3,:]", "Entrada X[:,4,:]", "Target y (real del XLS)"],
             "Fuente": ["Ratios SBS + BCRP"] * 5 + ["resumen.xls SBS"],
         })
-        st.dataframe(df_vent, hide_index=True, height=260, use_container_width=True)
+        st.dataframe(df_vent, hide_index=True, height=260, width='stretch')
 
         st.subheader("Features por paso de tiempo (9 total)")
         df_feat = pd.DataFrame({
             "Feature": FEATURES,
             "Fuente": ["SBS"] * 6 + ["BCRP"] * 3,
         })
-        st.dataframe(df_feat, hide_index=True, height=330, use_container_width=True)
+        st.dataframe(df_feat, hide_index=True, height=330, width='stretch')
 
     st.divider()
 
@@ -1171,7 +1170,7 @@ with tab_metod:
 
     st.dataframe(
         df_mapeo.style.apply(_color_fila, axis=1),
-        use_container_width=True, height=340, hide_index=True,
+        width='stretch', height=340, hide_index=True,
     )
 
     st.divider()
@@ -1184,7 +1183,7 @@ with tab_metod:
             preds_raw = modelo_g.predict(X_sc_g, verbose=0)
             y_pred_cls = np.argmax(preds_raw[1], axis=1)
             cm = confusion_matrix(y_cls_g, y_pred_cls, labels=list(range(N_CLASES)))
-            st.plotly_chart(_heatmap_cm(cm), use_container_width=True)
+            st.plotly_chart(_heatmap_cm(cm), width='stretch')
 
             acc_global = (y_pred_cls == y_cls_g).mean()
             st.metric("Accuracy global (datos de entrenamiento)", f"{acc_global:.2%}")
@@ -1242,7 +1241,7 @@ with tab_pred:
     col_g, col_l, col_v = st.columns([2, 1, 2])
 
     with col_g:
-        st.plotly_chart(_gauge(score_pred, "Score predicho (LSTM)"), use_container_width=True)
+        st.plotly_chart(_gauge(score_pred, "Score predicho (LSTM)"), width='stretch')
 
     with col_l:
         _letra_grande(etiq_pred, "Prediccion LSTM")
@@ -1275,7 +1274,7 @@ with tab_pred:
     # Probabilidades y historial de entrada
     col_pb, col_ht = st.columns([2, 1])
     with col_pb:
-        st.plotly_chart(_barras_prob(probs_pred, clase_pred), use_container_width=True)
+        st.plotly_chart(_barras_prob(probs_pred, clase_pred), width='stretch')
     with col_ht:
         st.subheader("Secuencia de entrada (meses 1-5)")
         df_ent_hist = df_historia_g[
@@ -1285,7 +1284,7 @@ with tab_pred:
             df_ent_hist.style.format(
                 {"mes_idx": "{:.0f}", **{f: "{:.3f}" for f in FEATURES}}
             ),
-            hide_index=True, use_container_width=True, height=250,
+            hide_index=True, width='stretch', height=250,
         )
 
 
@@ -1340,7 +1339,7 @@ with tab_sim:
         df_hist_4[["mes_idx", "periodo"] + FEATURES].style.format(
             {"mes_idx": "{:.0f}", **{f: "{:.3f}" for f in FEATURES}}
         ),
-        hide_index=True, use_container_width=True, height=192,
+        hide_index=True, width='stretch', height=192,
     )
 
     st.divider()
@@ -1436,11 +1435,11 @@ with tab_sim:
 
     col_gb, col_llb, col_gs, col_lls = st.columns([2, 1, 2, 1])
     with col_gb:
-        st.plotly_chart(_gauge(score_base, "Score base"), use_container_width=True)
+        st.plotly_chart(_gauge(score_base, "Score base"), width='stretch')
     with col_llb:
         _letra_grande(etiq_base, "Clase base")
     with col_gs:
-        st.plotly_chart(_gauge(score_sim, "Score simulado"), use_container_width=True)
+        st.plotly_chart(_gauge(score_sim, "Score simulado"), width='stretch')
     with col_lls:
         _letra_grande(etiq_sim, "Clase proyectada")
 
@@ -1462,10 +1461,10 @@ with tab_sim:
     col_pb_b, col_pb_s = st.columns(2)
     with col_pb_b:
         st.caption("Probabilidades -- Base")
-        st.plotly_chart(_barras_prob(probs_base, clase_base), use_container_width=True)
+        st.plotly_chart(_barras_prob(probs_base, clase_base), width='stretch')
     with col_pb_s:
         st.caption("Probabilidades -- Simulado")
-        st.plotly_chart(_barras_prob(probs_sim, clase_sim), use_container_width=True)
+        st.plotly_chart(_barras_prob(probs_sim, clase_sim), width='stretch')
 
     # Alerta de riesgo
     if score_sim >= 7.0:
@@ -1488,5 +1487,5 @@ with tab_sim:
             seq_completa[["mes_idx", "rol"] + FEATURES].style.format(
                 {"mes_idx": "{:.0f}", **{f: "{:.3f}" for f in FEATURES}}
             ),
-            hide_index=True, use_container_width=True,
+            hide_index=True, width='stretch',
         )
