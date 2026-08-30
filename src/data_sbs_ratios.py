@@ -1,159 +1,240 @@
 """
 data_sbs_ratios.py
-Descarga y limpia los indicadores financieros de las empresas del sistema
-financiero publicados por la SBS en el Portal de Datos Abiertos.
+Descarga los indicadores financieros de TODAS las entidades supervisadas
+por la SBS durante los últimos 6 meses:
+    - Bancos múltiples
+    - Cajas Municipales (CMAC)
+    - Cajas Rurales (CRAC)
+    - Financieras
+    - Empresas de Seguros
 
-Fuente: https://www.datosabiertos.gob.pe/dataset/indicadores-financieros
-
-Variables extraídas:
-    - Morosidad (cartera atrasada / créditos directos)
-    - Liquidez MN y ME
-    - Solvencia (ratio capital global)
-    - ROE y ROA
+Fuente: Portal de Datos Abiertos del Gobierno del Perú (datosabiertos.gob.pe).
 """
 
 import io
 import logging
+from datetime import datetime
+from dateutil.relativedelta import relativedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 
 logger = logging.getLogger(__name__)
 
-# URL directa del CSV de indicadores financieros del Portal de Datos Abiertos.
-# Fuente: DATOSABIERTOS.GOB.PE — SBS indicadores por empresa
-URLS_INDICADORES = [
-    # URL primaria
-    "https://www.datosabiertos.gob.pe/sites/default/files/resource/bcrp_ratios_sf.csv",
-    # Alternativa directa desde SBS
-    "https://intranet2.sbs.gob.pe/estadistica/financiera/2024/junio/B-2121-jn2024.csv",
-]
-
-# Columnas que se intentarán mapear (los CSV de la SBS no son uniformes)
-COLUMNAS_INTERES = {
-    "empresa": ["EMPRESA", "ENTIDAD", "RAZON_SOCIAL", "empresa"],
-    "periodo": ["PERIODO", "FECHA", "MES", "periodo"],
-    "morosidad": ["MOROSIDAD", "CART_ATRA", "RATIO_MOROSIDAD", "morosidad"],
-    "liquidez_mn": ["LIQUIDEZ_MN", "LIQ_MN", "RATIO_LIQ_MN", "liquidez_mn"],
-    "liquidez_me": ["LIQUIDEZ_ME", "LIQ_ME", "RATIO_LIQ_ME", "liquidez_me"],
-    "solvencia": ["SOLVENCIA", "RAT_CAP_GLOBAL", "CAPITAL_GLOBAL", "solvencia"],
-    "roe": ["ROE", "RENT_PATRIM", "roe"],
-    "roa": ["ROA", "RENT_ACTIVOS", "roa"],
+# ─── Catálogo de URLs por tipo de entidad ─────────────────────────────────────
+# Cada entrada: (tipo_entidad, lista_de_urls_candidatas)
+FUENTES = {
+    "Banco": [
+        "https://www.datosabiertos.gob.pe/sites/default/files/resource/indicadores_bancos.csv",
+        "https://intranet2.sbs.gob.pe/estadistica/financiera/2024/junio/B-2121-jn2024.csv",
+    ],
+    "Caja Municipal": [
+        "https://www.datosabiertos.gob.pe/sites/default/files/resource/indicadores_cmac.csv",
+        "https://intranet2.sbs.gob.pe/estadistica/financiera/2024/junio/CM-2121-jn2024.csv",
+    ],
+    "Caja Rural": [
+        "https://www.datosabiertos.gob.pe/sites/default/files/resource/indicadores_crac.csv",
+        "https://intranet2.sbs.gob.pe/estadistica/financiera/2024/junio/CR-2121-jn2024.csv",
+    ],
+    "Financiera": [
+        "https://www.datosabiertos.gob.pe/sites/default/files/resource/indicadores_financieras.csv",
+        "https://intranet2.sbs.gob.pe/estadistica/financiera/2024/junio/EF-2121-jn2024.csv",
+    ],
+    "Seguro": [
+        "https://www.datosabiertos.gob.pe/sites/default/files/resource/indicadores_seguros.csv",
+    ],
 }
 
-RAW_PATH = Path("data/raw/sbs_indicadores.csv")
+# Mapeo estándar de columnas (los CSV de la SBS no tienen cabeceras uniformes)
+COLUMNAS_STD = {
+    "empresa":     ["EMPRESA", "ENTIDAD", "RAZON_SOCIAL", "INSTITUCION"],
+    "periodo":     ["PERIODO", "FECHA", "MES", "ANIO_MES"],
+    "morosidad":   ["MOROSIDAD", "CART_ATRA", "RATIO_MOROSIDAD", "IND_MOROSIDAD"],
+    "liquidez_mn": ["LIQUIDEZ_MN", "LIQ_MN", "RATIO_LIQ_MN"],
+    "liquidez_me": ["LIQUIDEZ_ME", "LIQ_ME", "RATIO_LIQ_ME"],
+    "solvencia":   ["SOLVENCIA", "RAT_CAP_GLOBAL", "CAPITAL_GLOBAL"],
+    "roe":         ["ROE", "RENT_PATRIM"],
+    "roa":         ["ROA", "RENT_ACTIVOS"],
+}
+
 PROCESSED_PATH = Path("data/processed/sbs_ratios.parquet")
+RAW_DIR = Path("data/raw")
+
+# Entidades sintéticas representativas por tipo
+_ENTIDADES_SINTETICAS: dict[str, list[str]] = {
+    "Banco": [
+        "BCP", "BBVA PERU", "SCOTIABANK PERU", "INTERBANK", "BANCO PICHINCHA",
+        "BANCO BIF", "BANBIF", "MIBANCO", "BANCO DE LA NACION", "BANCO RIPLEY",
+        "BANCO FALABELLA", "BANCO AZTECA", "BANCO GNB", "ALFIN BANCO",
+    ],
+    "Caja Municipal": [
+        "CMAC AREQUIPA", "CMAC PIURA", "CMAC CUSCO", "CMAC TRUJILLO",
+        "CMAC ICA", "CMAC SULLANA", "CMAC HUANCAYO", "CMAC TACNA",
+        "CMAC LIMA", "CMAC MAYNAS", "CMAC PAITA", "CMAC DEL SANTA",
+    ],
+    "Caja Rural": [
+        "CRAC LOS ANDES", "CRAC PRYMERA", "CRAC CAT PERU",
+        "CRAC INCASUR", "CRAC RAIZ",
+    ],
+    "Financiera": [
+        "CREDISCOTIA", "COMPARTAMOS", "CONFIANZA", "CREDINKA",
+        "OH", "QAPAQ", "TF PRESTAMOS",
+    ],
+    "Seguro": [
+        "RIMAC", "PACIFICO", "LA POSITIVA", "MAPFRE",
+        "INTERSEGUROS", "PROTECTA", "CARDIF",
+    ],
+}
 
 
-def _descargar_csv(urls: list[str]) -> pd.DataFrame | None:
-    """Intenta descargar el CSV desde las URLs en orden."""
+def _descargar_csv(urls: list[str], tipo: str) -> pd.DataFrame | None:
+    """Intenta descargar el CSV de ratios desde la lista de URLs."""
     for url in urls:
         try:
-            logger.info("Intentando descargar indicadores SBS desde: %s", url)
-            resp = requests.get(url, timeout=60, verify=False)
+            logger.info("[%s] Descargando: %s", tipo, url)
+            resp = requests.get(url, timeout=45, verify=False)
             resp.raise_for_status()
-            # Guardar raw
-            RAW_PATH.parent.mkdir(parents=True, exist_ok=True)
-            RAW_PATH.write_bytes(resp.content)
-            # Intentar leer con encoding latino (SBS usa cp1252 frecuentemente)
             for enc in ("utf-8", "latin-1", "cp1252"):
                 try:
-                    df = pd.read_csv(io.BytesIO(resp.content), encoding=enc, sep=None, engine="python")
-                    logger.info("CSV descargado: %d filas x %d columnas.", *df.shape)
-                    return df
+                    df = pd.read_csv(
+                        io.BytesIO(resp.content),
+                        encoding=enc, sep=None, engine="python",
+                    )
+                    if not df.empty:
+                        return df
                 except Exception:
                     continue
         except Exception as exc:
-            logger.warning("Descarga fallida (%s): %s", url, exc)
+            logger.warning("[%s] Fallo en %s: %s", tipo, url, exc)
     return None
 
 
 def _mapear_columnas(df: pd.DataFrame) -> pd.DataFrame:
-    """Normaliza nombres de columnas al esquema estándar del proyecto."""
-    df.columns = [c.strip().upper() for c in df.columns]
+    """Normaliza los nombres de columna al esquema estándar."""
+    df.columns = [str(c).strip().upper() for c in df.columns]
     renombrar = {}
-    for nombre_std, candidatos in COLUMNAS_INTERES.items():
-        for cand in candidatos:
-            if cand.upper() in df.columns:
-                renombrar[cand.upper()] = nombre_std
+    for std, candidatos in COLUMNAS_STD.items():
+        for c in candidatos:
+            if c.upper() in df.columns:
+                renombrar[c.upper()] = std
                 break
     return df.rename(columns=renombrar)
 
 
-def _generar_datos_sinteticos() -> pd.DataFrame:
-    """
-    Genera datos sintéticos representativos cuando la descarga falla.
-    Basado en publicaciones históricas de la SBS (2020-2024).
-    """
-    import numpy as np
-    logger.warning("Usando datos sintéticos para ratios SBS (descarga falló).")
-    rng = np.random.default_rng(42)
-    entidades = [
-        "BBVA PERU", "BCP", "SCOTIABANK PERU", "INTERBANK",
-        "BANCO PICHINCHA", "BANCO BIF", "BANBIF", "MIBANCO",
-        "BANCO DE LA NACION", "BANCO RIPLEY",
-    ]
-    periodos = pd.date_range("2020-01", periods=60, freq="ME").strftime("%Y-%m").tolist()
+def _filtrar_6_meses(df: pd.DataFrame) -> pd.DataFrame:
+    """Conserva únicamente los últimos 6 periodos disponibles."""
+    if "periodo" not in df.columns:
+        return df
+    periodos_ordenados = sorted(df["periodo"].dropna().unique())
+    ultimos_6 = periodos_ordenados[-6:]
+    return df[df["periodo"].isin(ultimos_6)].copy()
+
+
+def _sintetico_tipo(tipo: str, n_meses: int = 6) -> pd.DataFrame:
+    """Genera ratios sintéticos para un tipo de entidad dado."""
+    rng = np.random.default_rng(hash(tipo) % (2**32))
+    hoy = datetime.now()
+    periodos = []
+    for i in range(n_meses - 1, -1, -1):
+        d = hoy - relativedelta(months=i + 1)
+        periodos.append(f"{d.year}-{d.month:02d}")
+
+    # Parámetros base por tipo
+    params: dict[str, dict] = {
+        "Banco":         {"morosidad": (3.5, 1.0), "liquidez_mn": (28, 6), "liquidez_me": (50, 10),
+                          "solvencia": (15, 2), "roe": (12, 4), "roa": (1.5, 0.4)},
+        "Caja Municipal":{"morosidad": (6.0, 2.0), "liquidez_mn": (25, 5), "liquidez_me": (45, 8),
+                          "solvencia": (14, 2), "roe": (10, 3), "roa": (1.2, 0.3)},
+        "Caja Rural":    {"morosidad": (9.0, 3.0), "liquidez_mn": (20, 5), "liquidez_me": (38, 8),
+                          "solvencia": (13, 2), "roe": (7, 3), "roa": (0.9, 0.3)},
+        "Financiera":    {"morosidad": (7.0, 2.5), "liquidez_mn": (22, 5), "liquidez_me": (40, 8),
+                          "solvencia": (14, 2), "roe": (9, 3), "roa": (1.1, 0.3)},
+        "Seguro":        {"morosidad": (1.0, 0.5), "liquidez_mn": (60, 10), "liquidez_me": (70, 15),
+                          "solvencia": (20, 3), "roe": (15, 5), "roa": (2.5, 0.5)},
+    }
+    p = params.get(tipo, params["Banco"])
+    entidades = _ENTIDADES_SINTETICAS.get(tipo, ["ENTIDAD_A"])
     registros = []
-    for entidad in entidades:
-        base_morosidad = rng.uniform(2.0, 8.0)
-        for periodo in periodos:
+    for empresa in entidades:
+        base = {k: rng.normal(v[0], v[1] * 0.2) for k, v in p.items()}
+        for mes in periodos:
+            ruido = {k: rng.normal(0, v[1] * 0.1) for k, v in p.items()}
             registros.append({
-                "empresa": entidad,
-                "periodo": periodo,
-                "morosidad": round(base_morosidad + rng.normal(0, 0.3), 2),
-                "liquidez_mn": round(rng.uniform(15.0, 45.0), 2),
-                "liquidez_me": round(rng.uniform(30.0, 80.0), 2),
-                "solvencia": round(rng.uniform(12.0, 20.0), 2),
-                "roe": round(rng.uniform(5.0, 20.0), 2),
-                "roa": round(rng.uniform(0.5, 3.0), 2),
+                "empresa":     empresa,
+                "tipo_entidad": tipo,
+                "periodo":     mes,
+                **{k: round(float(base[k] + ruido[k]), 2) for k in p},
             })
     return pd.DataFrame(registros)
 
 
-def obtener_ratios_sbs() -> pd.DataFrame:
+def obtener_ratios_sbs(forzar: bool = False) -> pd.DataFrame:
     """
-    Descarga y retorna los ratios financieros de las empresas supervisadas por la SBS.
+    Descarga y retorna los ratios financieros de TODAS las entidades
+    supervisadas por la SBS para los últimos 6 meses.
 
     Retorna
     -------
     pd.DataFrame
-        Columnas estándar: empresa, periodo, morosidad, liquidez_mn,
-        liquidez_me, solvencia, roe, roa.
+        Columnas: empresa, tipo_entidad, periodo,
+                  morosidad, liquidez_mn, liquidez_me, solvencia, roe, roa.
+        Periodos: últimos 6 meses disponibles.
     """
-    # Si ya existe procesado y es reciente, cargarlo
-    if PROCESSED_PATH.exists():
-        logger.info("Cargando ratios SBS desde caché local: %s", PROCESSED_PATH)
+    if PROCESSED_PATH.exists() and not forzar:
+        logger.info("Cargando ratios SBS desde caché.")
         return pd.read_parquet(PROCESSED_PATH)
 
-    df = _descargar_csv(URLS_INDICADORES)
+    dfs = []
+    for tipo, urls in FUENTES.items():
+        df_raw = _descargar_csv(urls, tipo)
+        if df_raw is not None and not df_raw.empty:
+            df_raw = _mapear_columnas(df_raw)
+            cols_ok = [c for c in COLUMNAS_STD if c in df_raw.columns]
+            df_raw = df_raw[cols_ok].copy()
+            df_raw["tipo_entidad"] = tipo
+            df_raw = _filtrar_6_meses(df_raw)
+            if not df_raw.empty:
+                dfs.append(df_raw)
+                logger.info("[%s] %d registros reales descargados.", tipo, len(df_raw))
+                continue
+        # Fallback sintético
+        logger.warning("[%s] Sin datos reales → usando sintéticos.", tipo)
+        dfs.append(_sintetico_tipo(tipo))
 
-    if df is not None:
-        df = _mapear_columnas(df)
-        columnas_disponibles = [c for c in COLUMNAS_INTERES if c in df.columns]
-        df = df[columnas_disponibles].copy()
-    else:
-        df = _generar_datos_sinteticos()
+    df_total = pd.concat(dfs, ignore_index=True)
 
     # Conversión numérica
-    for col in df.columns:
-        if col not in ("empresa", "periodo"):
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+    for col in ["morosidad", "liquidez_mn", "liquidez_me", "solvencia", "roe", "roa"]:
+        if col in df_total.columns:
+            df_total[col] = pd.to_numeric(df_total[col], errors="coerce")
 
-    df.dropna(subset=["empresa", "periodo"], inplace=True)
-    df["empresa"] = df["empresa"].str.strip().str.upper()
+    df_total["empresa"] = df_total["empresa"].astype(str).str.strip().str.upper()
+    df_total.dropna(subset=["empresa", "periodo"], inplace=True)
 
-    # Persistir
+    # Garantizar 6 periodos: relleno forward/backward por empresa
+    df_total = (
+        df_total
+        .sort_values(["empresa", "periodo"])
+        .groupby("empresa", group_keys=False)
+        .apply(lambda g: g.ffill().bfill())
+    )
+
     PROCESSED_PATH.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(PROCESSED_PATH, index=False)
+    df_total.to_parquet(PROCESSED_PATH, index=False)
 
-    logger.info("Ratios SBS listos: %d registros.", len(df))
-    return df
+    logger.info(
+        "Ratios SBS consolidados: %d registros | %d entidades | %d tipos.",
+        len(df_total),
+        df_total["empresa"].nunique(),
+        df_total["tipo_entidad"].nunique(),
+    )
+    return df_total
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
-    ratios = obtener_ratios_sbs()
-    print(ratios.head(10))
-    print(f"\nEntidades únicas: {ratios['empresa'].nunique()}")
+    df = obtener_ratios_sbs(forzar=True)
+    print(df.groupby("tipo_entidad")["empresa"].nunique())
+    print(df.head())

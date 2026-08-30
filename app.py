@@ -1,12 +1,11 @@
 """
-app.py
-Panel interactivo de predicción de riesgo financiero peruano.
+app.py — Panel de Riesgo Financiero Peruano (v2 — LSTM + Series de Tiempo)
 
 Tabs:
-    1. Datos       — Extracción BCRP + SBS y visualización del dataset
-    2. Metodología — Arquitectura del modelo y matriz de confusión
-    3. Predicción  — Dashboard por entidad (gauge continuo + letra)
-    4. Simulador   — Pruebas de estrés con sliders en tiempo real
+    1. Datos       — Extracción BCRP/SBS (todas las entidades) + dataset histórico
+    2. Metodología — Arquitectura LSTM, ventanas temporales, matriz de confusión
+    3. Predicción  — Dashboard por entidad: gauge continuo + letra + comparación SBS
+    4. Simulador   — Estrés en mes 5 → proyección de mes 6 con LSTM
 """
 
 import logging
@@ -19,21 +18,17 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-# ─── Configuración de rutas ───────────────────────────────────────────────────
+# ─── Rutas ────────────────────────────────────────────────────────────────────
 ROOT = Path(__file__).parent.resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
-# ─── Configuración de logging ─────────────────────────────────────────────────
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(levelname)s | %(name)s | %(message)s",
-)
+logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("app")
 
-# ─── Configuración de Streamlit ───────────────────────────────────────────────
+# ─── Streamlit config ─────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="Riesgo Financiero Perú",
+    page_title="Riesgo Financiero Perú · LSTM",
     page_icon="🏦",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -41,32 +36,20 @@ st.set_page_config(
 
 # ─── Importaciones del proyecto ───────────────────────────────────────────────
 from src.model import (
-    CLASES_LABELS,
-    MODEL_PATH,
-    N_CLASES,
-    cargar_modelo,
-    entrenar_modelo,
-    matriz_confusion_historica,
-    obtener_etiqueta,
-    predecir,
+    CLASES_LABELS, MODEL_PATH, N_CLASES,
+    cargar_modelo, entrenar_modelo,
+    matriz_confusion_historica, obtener_etiqueta, predecir,
 )
 from src.preprocessing import (
-    DATASET_PATH,
-    FEATURES,
-    SCALER_PATH,
-    TARGET_CLASE,
-    TARGET_CONTINUO,
-    consolidar_dataset,
-    escalar_features,
-    escalar_fila,
+    FEATURES, FEATURES_MACRO, FEATURES_MICRO,
+    N_FEATURES, N_TIMESTEPS, HISTORIA_PATH, SCALER_PATH,
+    consolidar_y_construir_ventanas, escalar_secuencias,
+    escalar_secuencia_una, construir_secuencia_simulada,
+    obtener_historia_entidad,
 )
 
-# ─── Constantes visuales ──────────────────────────────────────────────────────
-COLOR_BAJO = "#2ecc71"   # Verde: riesgo bajo (A+)
-COLOR_ALTO = "#e74c3c"   # Rojo:  riesgo alto (C-)
-COLOR_MEDIO = "#f39c12"  # Naranja: riesgo medio
-
-COLORES_CLASE = {
+# ─── Paleta visual ────────────────────────────────────────────────────────────
+COLORES_CLASE: dict[str, str] = {
     "A+": "#1a9850", "A": "#66bd63", "A-": "#a6d96a",
     "B+": "#fdae61", "B": "#f46d43", "B-": "#d73027",
     "C+": "#a50026", "C": "#7a0026", "C-": "#4d0020",
@@ -74,168 +57,151 @@ COLORES_CLASE = {
 
 # ─── Funciones cacheadas ──────────────────────────────────────────────────────
 
-@st.cache_data(show_spinner="Extrayendo datos del BCRP y la SBS...")
-def _cargar_datos() -> pd.DataFrame:
-    """Carga y consolida el dataset completo (con caché de Streamlit)."""
-    return consolidar_dataset(forzar=True)
-
-
-@st.cache_resource(show_spinner="Entrenando red neuronal...")
-def _entrenar_y_cargar_modelo(n_muestras: int):
+@st.cache_data(show_spinner="Extrayendo datos BCRP + SBS (todas las entidades)...")
+def _cargar_datos_y_ventanas(version: int = 0):
     """
-    Entrena el modelo si no existe o si hay nuevos datos.
-    El argumento n_muestras invalida el caché cuando el dataset crece.
+    Construye ventanas temporales completas. El argumento version
+    invalida la caché cuando el usuario fuerza una re-extracción.
     """
-    dataset = consolidar_dataset(forzar=False)
-    X, y_cont, y_clase = escalar_features(dataset, entrenar=True)
-    modelo, _, metricas = entrenar_modelo(X, y_cont, y_clase, epochs=100)
-    return modelo, X, y_cont, y_clase, metricas
+    return consolidar_y_construir_ventanas(forzar=(version > 0))
 
 
-@st.cache_resource(show_spinner="Cargando modelo entrenado...")
-def _solo_cargar_modelo():
-    """Carga el modelo ya entrenado desde disco."""
+@st.cache_resource(show_spinner="Entrenando LSTM multi-task...")
+def _entrenar(n_muestras: int):
+    """Entrena el modelo y lo retorna junto con los arrays escalados."""
+    X, y_cont, y_cls, entidades, df_hist = consolidar_y_construir_ventanas(forzar=False)
+    X_sc = escalar_secuencias(X, entrenar=True)
+    modelo, _, metricas = entrenar_modelo(X_sc, y_cont, y_cls, epochs=120)
+    return modelo, X_sc, y_cont, y_cls, entidades, df_hist, metricas
+
+
+@st.cache_resource(show_spinner="Cargando modelo LSTM...")
+def _cargar():
+    """Carga el modelo serializado desde disco."""
     return cargar_modelo()
 
 
 # ─── Helpers de visualización ─────────────────────────────────────────────────
 
-def _gauge_score(score: float, titulo: str = "Score de Riesgo") -> go.Figure:
-    """Gráfico de medidor para el score continuo [1, 9]."""
+def _gauge(score: float, titulo: str = "Score de Riesgo") -> go.Figure:
     fig = go.Figure(go.Indicator(
         mode="gauge+number+delta",
         value=score,
-        title={"text": titulo, "font": {"size": 18}},
-        number={"font": {"size": 36}, "valueformat": ".2f"},
+        title={"text": titulo, "font": {"size": 16}},
+        number={"font": {"size": 40}, "valueformat": ".2f"},
         gauge={
-            "axis": {"range": [1, 9], "tickwidth": 1, "tickcolor": "darkblue"},
-            "bar": {"color": "darkblue", "thickness": 0.25},
-            "bgcolor": "white",
-            "borderwidth": 2,
-            "bordercolor": "gray",
+            "axis": {"range": [1, 9], "tickwidth": 1},
+            "bar": {"color": "#2c3e50", "thickness": 0.25},
             "steps": [
-                {"range": [1, 3], "color": COLOR_BAJO},
-                {"range": [3, 6], "color": COLOR_MEDIO},
-                {"range": [6, 9], "color": COLOR_ALTO},
+                {"range": [1, 3], "color": "#2ecc71"},
+                {"range": [3, 6], "color": "#f39c12"},
+                {"range": [6, 9], "color": "#e74c3c"},
             ],
             "threshold": {
                 "line": {"color": "black", "width": 4},
-                "thickness": 0.75,
-                "value": score,
+                "thickness": 0.75, "value": score,
             },
         },
     ))
-    fig.update_layout(height=280, margin=dict(t=50, b=20, l=30, r=30))
+    fig.update_layout(height=270, margin=dict(t=50, b=10, l=20, r=20))
     return fig
 
 
-def _letra_grande(etiqueta: str) -> None:
-    """Renderiza la etiqueta de clasificación en grande con color."""
-    color = COLORES_CLASE.get(etiqueta, "#666666")
+def _letra_grande(etiqueta: str, subtitulo: str = "Clasificación predicha") -> None:
+    color = COLORES_CLASE.get(etiqueta, "#666")
     st.markdown(
         f"""
-        <div style="text-align:center; padding:20px;">
-            <span style="font-size:80px; font-weight:bold; color:{color};">
-                {etiqueta}
-            </span>
-            <br/>
-            <span style="font-size:14px; color:#666;">Clasificación predicha</span>
-        </div>
-        """,
+        <div style="text-align:center;padding:16px;">
+            <span style="font-size:88px;font-weight:bold;color:{color};">{etiqueta}</span>
+            <br/><span style="font-size:13px;color:#888;">{subtitulo}</span>
+        </div>""",
         unsafe_allow_html=True,
     )
 
 
-def _matriz_confusion_fig(cm: np.ndarray) -> go.Figure:
-    """Heatmap de matriz de confusión con Plotly."""
-    fig = go.Figure(go.Heatmap(
-        z=cm,
-        x=CLASES_LABELS,
-        y=CLASES_LABELS,
-        colorscale="Blues",
-        text=cm,
-        texttemplate="%{text}",
-        showscale=True,
-        hoverongaps=False,
+def _barras_prob(probs: np.ndarray, idx_pred: int) -> go.Figure:
+    colores = ["#e74c3c" if i == idx_pred else "#3498db" for i in range(N_CLASES)]
+    fig = go.Figure(go.Bar(
+        x=probs, y=CLASES_LABELS, orientation="h",
+        marker_color=colores,
+        text=[f"{p:.1%}" for p in probs], textposition="auto",
     ))
     fig.update_layout(
-        title="Matriz de Confusión — Conjunto histórico",
-        xaxis_title="Predicción",
-        yaxis_title="Real",
-        height=450,
-        margin=dict(t=60, b=60, l=60, r=40),
+        title="Probabilidades por clase", xaxis=dict(range=[0, 1]),
+        xaxis_title="Probabilidad", yaxis_title="Categoría",
+        height=310, margin=dict(t=44, b=30, l=50, r=20),
     )
     return fig
 
 
-def _barras_probabilidades(probs: np.ndarray, idx_predicho: int) -> go.Figure:
-    """Barras horizontales de probabilidades softmax."""
-    colores = [
-        "#e74c3c" if i == idx_predicho else "#3498db"
-        for i in range(N_CLASES)
-    ]
-    fig = go.Figure(go.Bar(
-        x=probs,
-        y=CLASES_LABELS,
-        orientation="h",
-        marker_color=colores,
-        text=[f"{p:.1%}" for p in probs],
-        textposition="auto",
+def _heatmap_cm(cm: np.ndarray) -> go.Figure:
+    fig = go.Figure(go.Heatmap(
+        z=cm, x=CLASES_LABELS, y=CLASES_LABELS,
+        colorscale="Blues",
+        text=cm, texttemplate="%{text}", showscale=True,
     ))
     fig.update_layout(
-        title="Probabilidades por clase",
-        xaxis_title="Probabilidad",
-        yaxis_title="Categoría",
-        height=320,
-        margin=dict(t=50, b=40, l=60, r=30),
-        xaxis=dict(range=[0, 1]),
+        title="Matriz de Confusión — Dataset histórico",
+        xaxis_title="Predicción", yaxis_title="Real",
+        height=440, margin=dict(t=60, b=60, l=60, r=30),
+    )
+    return fig
+
+
+def _serie_temporal_feature(df_hist: pd.DataFrame, feature: str) -> go.Figure:
+    """Gráfico de línea del historial de un feature por entidad."""
+    fig = go.Figure()
+    for empresa in df_hist["empresa"].unique():
+        d = df_hist[df_hist["empresa"] == empresa].sort_values("mes_idx")
+        fig.add_trace(go.Scatter(
+            x=d["mes_idx"], y=d[feature],
+            mode="lines", name=empresa, opacity=0.6,
+        ))
+    fig.update_layout(
+        title=f"Evolución de {feature} (todos los meses)",
+        xaxis_title="Mes (1=más antiguo, 6=septiembre)",
+        yaxis_title=feature, height=320,
+        margin=dict(t=50, b=40, l=50, r=20),
+        showlegend=False,
     )
     return fig
 
 
 # ─── Estado de sesión ─────────────────────────────────────────────────────────
-
-if "datos_cargados" not in st.session_state:
-    st.session_state.datos_cargados = False
-if "modelo_entrenado" not in st.session_state:
-    st.session_state.modelo_entrenado = False
-
+if "version_datos" not in st.session_state:
+    st.session_state.version_datos = 0
+if "modelo_listo" not in st.session_state:
+    st.session_state.modelo_listo = MODEL_PATH.exists()
 
 # ─── Barra lateral ────────────────────────────────────────────────────────────
-
 with st.sidebar:
-    st.image(
-        "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6a/Peru_flag_300.png/320px-Peru_flag_300.png",
-        width=120,
-    )
     st.title("🏦 Riesgo Financiero")
-    st.caption("Sistema Financiero Peruano")
+    st.caption("Sistema Financiero Peruano · LSTM")
     st.divider()
 
-    # Estado del sistema
-    st.subheader("Estado del sistema")
-    col_a, col_b = st.columns(2)
-    col_a.metric("Fuente datos", "BCRP + SBS")
-    col_b.metric("Escala", "1 (A+) — 9 (C-)")
-
-    st.divider()
-    st.caption(
-        "Red neuronal multi-task: regresión continua + clasificación ordinal (9 clases). "
-        "Datos: Banco Central de Reserva del Perú y Superintendencia de Banca y Seguros."
+    st.subheader("Arquitectura")
+    st.code(
+        "Input(5, 9)\n"
+        "→ LSTM(64) → Dropout\n"
+        "→ LSTM(32) → Dropout\n"
+        "→ Dense(16, relu)\n"
+        "├─ Dense(1, linear)   [score]\n"
+        "└─ Dense(9, softmax)  [clase]",
+        language=None,
     )
 
-    # Referencia de colores
+    st.divider()
     st.subheader("Escala de riesgo")
     for label, color in COLORES_CLASE.items():
         st.markdown(
-            f'<span style="color:{color}; font-weight:bold;">■</span> {label}',
+            f'<span style="color:{color};font-weight:bold;">■</span> {label}',
             unsafe_allow_html=True,
         )
+    st.divider()
+    st.caption("Datos: BCRP · SBS. Entidades: Bancos, CMAC, CRAC, Financieras, Seguros.")
 
-
-# ─── Tabs principales ─────────────────────────────────────────────────────────
-
-tab_datos, tab_metodologia, tab_prediccion, tab_simulador = st.tabs([
+# ─── Tabs ─────────────────────────────────────────────────────────────────────
+tab_datos, tab_metod, tab_pred, tab_sim = st.tabs([
     "📊 Datos",
     "🔬 Metodología",
     "🎯 Predicción",
@@ -243,517 +209,546 @@ tab_datos, tab_metodologia, tab_prediccion, tab_simulador = st.tabs([
 ])
 
 
-# ════════════════════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 # TAB 1 — DATOS
-# ════════════════════════════════════════════════════════════════════════════════
-
+# ══════════════════════════════════════════════════════════════════════════════
 with tab_datos:
-    st.header("Extracción y visualización de datos")
+    st.header("Extracción y dataset histórico (6 meses)")
     st.markdown(
-        "Pulsa el botón para extraer datos en tiempo real del BCRP y la SBS. "
-        "El proceso puede tardar 30–60 segundos según la disponibilidad de los portales."
+        "Extrae datos de **todas** las entidades (Bancos, Cajas Municipales, "
+        "Cajas Rurales, Financieras y Seguros) del BCRP y la SBS, "
+        "organizados en ventanas de **6 periodos mensuales**."
     )
 
-    col_btn, col_estado = st.columns([1, 3])
-    with col_btn:
-        if st.button("🔄 Actualizar datos", type="primary", use_container_width=True):
-            # Limpiar caché para forzar re-extracción
-            _cargar_datos.clear()
-            st.session_state.datos_cargados = False
+    col_btn1, col_btn2, _ = st.columns([1, 1, 3])
+    with col_btn1:
+        if st.button("🔄 Actualizar datos", type="primary"):
+            # Limpiar caché de datos, ratios y clasificaciones procesadas
+            for p in [
+                Path("data/processed/sbs_ratios.parquet"),
+                Path("data/processed/sbs_clasificaciones.parquet"),
+                Path("data/processed/dataset_lstm.parquet"),
+                Path("data/processed/historia_entidades.parquet"),
+                Path("data/processed/X.npy"),
+                Path("data/processed/y_cont.npy"),
+                Path("data/processed/y_cls.npy"),
+                Path("data/processed/entidades.csv"),
+            ]:
+                p.unlink(missing_ok=True)
+            _cargar_datos_y_ventanas.clear()
+            st.session_state.version_datos += 1
+            st.rerun()
 
-    dataset = None
+    # Cargar (o leer de caché)
     try:
-        dataset = _cargar_datos()
-        st.session_state.datos_cargados = True
+        resultado = _cargar_datos_y_ventanas(st.session_state.version_datos)
+        X_raw, y_cont_raw, y_cls_raw, entidades_raw, df_hist_raw = resultado
     except Exception as exc:
         st.error(f"Error al cargar datos: {exc}")
+        st.stop()
 
-    if dataset is not None and not dataset.empty:
-        # Métricas resumen
-        st.subheader("Resumen del dataset")
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Entidades financieras", dataset["empresa"].nunique())
-        m2.metric("Variables predictoras", len(FEATURES))
-        m3.metric(
-            "Score promedio",
-            f"{dataset[TARGET_CONTINUO].mean():.2f}",
-            help="1 = menor riesgo, 9 = mayor riesgo",
-        )
-        m4.metric(
-            "Clasificación más frecuente",
-            dataset["clasificacion_raw"].mode().iloc[0] if "clasificacion_raw" in dataset.columns else "N/D",
-        )
+    # Métricas resumen
+    st.subheader("Resumen del dataset")
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Entidades totales", len(entidades_raw))
+    m2.metric("Pasos de tiempo (X)", f"{N_TIMESTEPS} meses")
+    m3.metric("Features por paso", N_FEATURES)
+    m4.metric("Shape de entrada", f"({N_TIMESTEPS},{N_FEATURES})")
+    m5.metric("Clases objetivo (y)", "9 (A+ → C-)")
 
-        st.divider()
+    st.divider()
 
-        # Dataset completo
-        st.subheader("Dataset consolidado (BCRP + SBS)")
-        cols_mostrar = ["empresa"] + [c for c in FEATURES if c in dataset.columns] + ["clasificacion_raw", TARGET_CONTINUO]
-        cols_disponibles = [c for c in cols_mostrar if c in dataset.columns]
-        st.dataframe(
-            dataset[cols_disponibles].style.format(
-                {c: "{:.2f}" for c in FEATURES if c in dataset.columns}
-            ),
-            use_container_width=True,
-            height=400,
-        )
+    # Historial por entidad y tipo
+    st.subheader("Historial mensual por entidad")
+    tipos_disp = sorted(df_hist_raw["tipo_entidad"].unique().tolist()) if "tipo_entidad" in df_hist_raw.columns else ["Todos"]
+    tipo_sel = st.selectbox("Filtrar por tipo de entidad:", ["Todos"] + tipos_disp)
 
-        # Distribución de clasificaciones
-        st.subheader("Distribución de clasificaciones SBS")
-        if "clasificacion_raw" in dataset.columns:
-            conteo = (
-                dataset["clasificacion_raw"]
-                .value_counts()
-                .reindex(CLASES_LABELS, fill_value=0)
-                .reset_index()
-            )
-            conteo.columns = ["Clasificación", "Entidades"]
-            colores_barras = [COLORES_CLASE.get(c, "#888") for c in conteo["Clasificación"]]
-            fig_dist = go.Figure(go.Bar(
-                x=conteo["Clasificación"],
-                y=conteo["Entidades"],
-                marker_color=colores_barras,
-                text=conteo["Entidades"],
-                textposition="auto",
-            ))
-            fig_dist.update_layout(
-                xaxis_title="Categoría de riesgo",
-                yaxis_title="N.° de entidades",
-                height=300,
-                margin=dict(t=30, b=40, l=40, r=20),
-            )
-            st.plotly_chart(fig_dist, use_container_width=True)
+    df_display = df_hist_raw.copy()
+    if tipo_sel != "Todos" and "tipo_entidad" in df_display.columns:
+        df_display = df_display[df_display["tipo_entidad"] == tipo_sel]
 
-        st.divider()
+    st.dataframe(
+        df_display.style.format(
+            {f: "{:.2f}" for f in FEATURES if f in df_display.columns}
+        ),
+        use_container_width=True, height=380,
+    )
 
-        # Botón de entrenamiento
-        st.subheader("Entrenamiento del modelo")
-        if st.button("🧠 Entrenar red neuronal", type="secondary", use_container_width=False):
-            with st.spinner("Entrenando... esto puede tomar 1–2 minutos."):
-                try:
-                    _entrenar_y_cargar_modelo.clear()
-                    modelo, X_scaled, y_cont, y_clase, metricas = _entrenar_y_cargar_modelo(
-                        len(dataset)
-                    )
-                    st.session_state.modelo_entrenado = True
-                    col_m1, col_m2, col_m3 = st.columns(3)
-                    col_m1.metric("MAE Score", f"{metricas.get('score_mae', 0):.4f}")
-                    col_m2.metric("Accuracy Clase", f"{metricas.get('clase_accuracy', 0):.2%}")
-                    col_m3.metric("Estado", "✅ Modelo guardado")
-                except Exception as exc:
-                    st.error(f"Error durante el entrenamiento: {exc}")
-        elif MODEL_PATH.exists():
-            st.success(f"✅ Modelo ya entrenado y disponible en `{MODEL_PATH}`.")
-            st.session_state.modelo_entrenado = True
+    # Distribución de clasificaciones objetivo
+    st.subheader("Distribución de clasificaciones SBS (mes 6 — septiembre)")
+    cont_cls = pd.Series(
+        [CLASES_LABELS[c] for c in y_cls_raw],
+        name="Clasificación"
+    ).value_counts().reindex(CLASES_LABELS, fill_value=0)
 
-    else:
-        st.info("No hay datos cargados. Pulsa 'Actualizar datos' para comenzar.")
+    fig_dist = go.Figure(go.Bar(
+        x=cont_cls.index, y=cont_cls.values,
+        marker_color=[COLORES_CLASE.get(c, "#888") for c in cont_cls.index],
+        text=cont_cls.values, textposition="auto",
+    ))
+    fig_dist.update_layout(
+        xaxis_title="Clasificación SBS (mes 6)",
+        yaxis_title="N.° de entidades", height=280,
+        margin=dict(t=20, b=40, l=40, r=20),
+    )
+    st.plotly_chart(fig_dist, use_container_width=True)
+
+    st.divider()
+
+    # Serie temporal de un feature
+    st.subheader("Serie temporal de un indicador")
+    feat_vis = st.selectbox("Indicador:", FEATURES, index=0, key="feat_vis_datos")
+    st.plotly_chart(_serie_temporal_feature(df_hist_raw, feat_vis), use_container_width=True)
+
+    st.divider()
+
+    # Entrenamiento
+    st.subheader("Entrenamiento de la LSTM")
+    if st.button("🧠 Entrenar LSTM", type="secondary"):
+        with st.spinner("Entrenando red LSTM... (~2 minutos)"):
+            try:
+                _entrenar.clear()
+                modelo_tr, X_sc_tr, yc_tr, yk_tr, ents_tr, _, met_tr = _entrenar(len(entidades_raw))
+                st.session_state.modelo_listo = True
+                c1, c2, c3 = st.columns(3)
+                c1.metric("MAE Score", f"{met_tr.get('score_mae', 0):.4f}")
+                c2.metric("Accuracy Clase", f"{met_tr.get('clase_accuracy', 0):.2%}")
+                c3.metric("Modelo", "✅ Guardado")
+            except Exception as exc:
+                st.error(f"Error en entrenamiento: {exc}")
+    elif MODEL_PATH.exists():
+        st.success(f"✅ Modelo LSTM disponible en `{MODEL_PATH}`.")
 
 
-# ════════════════════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 # TAB 2 — METODOLOGÍA
-# ════════════════════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
+with tab_metod:
+    st.header("Metodología: LSTM + Ventanas Temporales")
 
-with tab_metodologia:
-    st.header("Metodología y arquitectura del modelo")
+    col_a, col_b = st.columns([3, 2])
 
-    col_arq, col_mapeo = st.columns([3, 2])
-
-    with col_arq:
-        st.subheader("Arquitectura multi-task learning")
+    with col_a:
+        st.subheader("Arquitectura LSTM multi-task")
         st.markdown("""
-        La red neuronal comparte un **tronco común** para extraer representaciones
-        de los datos financieros y macroeconómicos, y se bifurca en dos cabezas
-        especializadas:
+        La red procesa **secuencias de 5 meses** por entidad para predecir
+        la clasificación del **mes 6 (septiembre)**:
 
         ```
-        Input(9 features)
-            │
-            ├─ Dense(128, ReLU) → Dropout(30%)
-            ├─ Dense(64,  ReLU) → Dropout(20%)
-            └─ Dense(32,  ReLU)
-                    │
-            ┌───────┴────────┐
-            ▼                ▼
-        Dense(1, linear)  Dense(9, softmax)
-        [Score continuo]  [Clase ordinal]
+        Input(5 pasos de tiempo × 9 features)
+              │
+        LSTM(64 unidades, return_sequences=True)
+        Dropout(30%)
+              │
+        LSTM(32 unidades)
+        Dropout(20%)
+              │
+        Dense(16, ReLU)
+              │
+        ┌─────┴─────┐
+        ▼           ▼
+        Dense(1)   Dense(9, softmax)
+        [score]    [clase A+ … C-]
         ```
 
         | Parámetro | Valor |
         |---|---|
-        | Optimizador | Adam (lr = 1e-3) |
+        | Optimizador | Adam (lr=1e-3) |
         | Pérdida score | MSE (peso 0.4) |
         | Pérdida clase | Sparse CE (peso 0.6) |
+        | Epochs máximos | 120 + Early Stopping |
         | Regularización | Dropout (0.3 / 0.2) |
-        | Early stopping | patience = 15 epochs |
-        | Max epochs | 100 |
         """)
 
-    with col_mapeo:
-        st.subheader("Mapeo ordinal de clasificaciones")
-        mapeo_df = pd.DataFrame({
-            "Clasificación": ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-"],
-            "Valor ordinal": [1, 2, 3, 4, 5, 6, 7, 8, 9],
-            "Interpretación": [
-                "Menor riesgo", "Muy bajo", "Bajo",
-                "Moderado-bajo", "Moderado", "Moderado-alto",
-                "Alto", "Muy alto", "Mayor riesgo",
-            ],
-        })
-        # Color por fila
-        def _color_mapeo(row):
-            c = COLORES_CLASE.get(row["Clasificación"], "#888")
-            return [f"color: {c}; font-weight:bold"] * len(row)
+    with col_b:
+        st.subheader("Diseño de ventanas temporales")
+        st.markdown("""
+        Para cada entidad se construye una secuencia de 6 meses:
 
-        st.dataframe(
-            mapeo_df.style.apply(_color_mapeo, axis=1),
-            use_container_width=True,
-            height=358,
-        )
+        | Mes | Rol |
+        |---|---|
+        | t-5 | Entrada X[:,0,:] |
+        | t-4 | Entrada X[:,1,:] |
+        | t-3 | Entrada X[:,2,:] |
+        | t-2 | Entrada X[:,3,:] |
+        | t-1 | Entrada X[:,4,:] |
+        | **t (sep)** | **Target y** |
+
+        Cada paso de tiempo tiene **9 features**:
+        """)
+        df_feat_info = pd.DataFrame({
+            "Feature": FEATURES,
+            "Fuente": ["SBS"] * 6 + ["BCRP"] * 3,
+        })
+        st.dataframe(df_feat_info, hide_index=True, height=330)
 
     st.divider()
 
-    # Variables de entrada
-    st.subheader("Variables de entrada (features)")
-    info_features = {
-        "morosidad": ("SBS", "Ratio de cartera atrasada sobre créditos directos (%)"),
-        "liquidez_mn": ("SBS", "Ratio de liquidez en moneda nacional (%)"),
-        "liquidez_me": ("SBS", "Ratio de liquidez en moneda extranjera (%)"),
-        "solvencia": ("SBS", "Ratio de capital global (%)"),
-        "roe": ("SBS", "Rentabilidad sobre patrimonio (%)"),
-        "roa": ("SBS", "Rentabilidad sobre activos (%)"),
-        "pbi_real": ("BCRP", "Variación del PBI real mensual (%)"),
-        "inflacion_ipc": ("BCRP", "Variación del IPC — Inflación mensual (%)"),
-        "tipo_cambio": ("BCRP", "Tipo de cambio USD/PEN (soles)"),
-    }
-    df_feat = pd.DataFrame(
-        [(f, src, desc) for f, (src, desc) in info_features.items()],
-        columns=["Feature", "Fuente", "Descripción"],
+    st.subheader("Mapeo ordinal de clasificaciones")
+    mapeo_df = pd.DataFrame({
+        "Clasificación": CLASES_LABELS,
+        "Índice (clase)": list(range(9)),
+        "Ordinal (score)": list(range(1, 10)),
+        "Nivel": [
+            "Menor riesgo", "Muy bajo", "Bajo",
+            "Moderado-bajo", "Moderado", "Moderado-alto",
+            "Alto", "Muy alto", "Mayor riesgo",
+        ],
+    })
+
+    def _color_row(row):
+        c = COLORES_CLASE.get(row["Clasificación"], "#888")
+        return [f"color:{c};font-weight:bold"] * len(row)
+
+    st.dataframe(
+        mapeo_df.style.apply(_color_row, axis=1),
+        use_container_width=True, height=345, hide_index=True,
     )
-    st.dataframe(df_feat, use_container_width=True, hide_index=True)
 
     st.divider()
 
     # Matriz de confusión
-    st.subheader("Matriz de confusión — Efectividad histórica del modelo")
-    if MODEL_PATH.exists() and DATASET_PATH.exists():
+    st.subheader("Matriz de confusión — efectividad histórica")
+    if MODEL_PATH.exists() and HISTORIA_PATH.exists():
         try:
-            with st.spinner("Calculando matriz de confusión..."):
-                modelo_cm = _solo_cargar_modelo()
-                dataset_cm = consolidar_dataset(forzar=False)
-                X_cm, _, y_clase_cm = escalar_features(dataset_cm, entrenar=False)
-                cm = matriz_confusion_historica(modelo_cm, X_cm, y_clase_cm)
-            st.plotly_chart(_matriz_confusion_fig(cm), use_container_width=True)
+            with st.spinner("Calculando..."):
+                modelo_cm = _cargar()
+                X_cm, y_cont_cm, y_cls_cm, _, _ = consolidar_y_construir_ventanas(forzar=False)
+                X_sc_cm = escalar_secuencias(X_cm, entrenar=False)
+                cm = matriz_confusion_historica(modelo_cm, X_sc_cm, y_cls_cm)
+            st.plotly_chart(_heatmap_cm(cm), use_container_width=True)
 
             # Accuracy por clase
-            accuracy_por_clase = cm.diagonal() / (cm.sum(axis=1) + 1e-9)
-            df_acc = pd.DataFrame({
-                "Clase": CLASES_LABELS,
-                "Precisión": accuracy_por_clase,
-            })
+            with_data = cm.sum(axis=1) > 0
+            acc_clase = np.where(with_data, cm.diagonal() / (cm.sum(axis=1) + 1e-9), np.nan)
+            df_acc = pd.DataFrame({"Clase": CLASES_LABELS, "Precisión": acc_clase})
             st.dataframe(
-                df_acc.style.format({"Precisión": "{:.1%}"}),
-                use_container_width=True,
-                height=360,
-                hide_index=True,
+                df_acc.style.format({"Precisión": lambda v: f"{v:.1%}" if not np.isnan(v) else "—"}),
+                use_container_width=True, height=350, hide_index=True,
             )
         except Exception as exc:
             st.warning(f"No se pudo calcular la matriz de confusión: {exc}")
     else:
-        st.info(
-            "Entrena el modelo primero desde la pestaña **📊 Datos** "
-            "para ver la matriz de confusión."
-        )
+        st.info("Entrena el modelo en **📊 Datos** para visualizar la matriz de confusión.")
 
 
-# ════════════════════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════════════
 # TAB 3 — PREDICCIÓN
-# ════════════════════════════════════════════════════════════════════════════════
-
-with tab_prediccion:
+# ══════════════════════════════════════════════════════════════════════════════
+with tab_pred:
     st.header("Predicción por entidad financiera")
 
     if not MODEL_PATH.exists():
-        st.warning(
-            "El modelo no ha sido entrenado. Ve a la pestaña **📊 Datos** "
-            "y pulsa 'Entrenar red neuronal' primero."
-        )
+        st.warning("Entrena el modelo en **📊 Datos** primero.")
     else:
-        # Cargar datos y modelo
         try:
-            dataset_pred = consolidar_dataset(forzar=False)
-            entidades = sorted(dataset_pred["empresa"].unique().tolist())
-        except Exception:
-            dataset_pred = pd.DataFrame()
-            entidades = []
+            X_p, y_cont_p, y_cls_p, entidades_p, df_hist_p = consolidar_y_construir_ventanas(forzar=False)
+        except Exception as exc:
+            st.error(f"Error al cargar datos: {exc}")
+            st.stop()
 
-        if not entidades:
-            st.error("No hay entidades disponibles. Actualiza los datos en la pestaña **📊 Datos**.")
-        else:
-            # Selector de entidad
-            entidad_sel = st.selectbox(
-                "Selecciona una entidad financiera:",
-                entidades,
-                index=0,
+        # Filtrar por tipo
+        tipos_pred = sorted(df_hist_p["tipo_entidad"].unique().tolist()) if "tipo_entidad" in df_hist_p.columns else []
+        col_tipo, col_ent = st.columns([1, 2])
+        with col_tipo:
+            tipo_filtro = st.selectbox("Tipo de entidad:", ["Todos"] + tipos_pred, key="tipo_pred")
+        with col_ent:
+            if tipo_filtro != "Todos" and "tipo_entidad" in df_hist_p.columns:
+                ents_filtradas = sorted(
+                    df_hist_p[df_hist_p["tipo_entidad"] == tipo_filtro]["empresa"].unique().tolist()
+                )
+            else:
+                ents_filtradas = sorted(entidades_p)
+            entidad_sel = st.selectbox("Selecciona la entidad:", ents_filtradas)
+
+        try:
+            idx_ent = entidades_p.index(entidad_sel)
+        except ValueError:
+            st.error(f"Entidad '{entidad_sel}' no encontrada en el dataset.")
+            st.stop()
+
+        X_ent = X_p[idx_ent : idx_ent + 1]  # (1, 5, 9)
+        X_ent_sc = escalar_secuencia_una(X_ent)
+
+        try:
+            modelo_pred = _cargar()
+            scores, clases, probs = predecir(modelo_pred, X_ent_sc)
+        except Exception as exc:
+            st.error(f"Error en predicción: {exc}")
+            st.stop()
+
+        score_pred  = float(scores[0])
+        clase_pred  = int(clases[0])
+        etiq_pred   = obtener_etiqueta(clase_pred)
+        probs_1d    = probs[0]
+
+        # Real (clase y score)
+        ordinal_real = int(y_cls_p[idx_ent]) + 1
+        etiq_real    = obtener_etiqueta(int(y_cls_p[idx_ent]))
+
+        st.subheader(f"📋 {entidad_sel}")
+        col_g, col_l, col_c = st.columns([2, 1, 2])
+
+        with col_g:
+            st.plotly_chart(_gauge(score_pred, "Score predicho (LSTM)"), use_container_width=True)
+
+        with col_l:
+            _letra_grande(etiq_pred)
+
+        with col_c:
+            st.subheader("Comparación con SBS")
+            delta_score = score_pred - float(ordinal_real)
+            cca, ccb = st.columns(2)
+            cca.metric("Clasificación SBS", etiq_real)
+            ccb.metric("Predicción LSTM", etiq_pred,
+                       delta=f"{delta_score:+.2f} pts", delta_color="inverse")
+            st.metric("Score SBS (ordinal)", f"{ordinal_real:.1f}")
+
+            if etiq_pred == etiq_real:
+                st.success("✅ Concordancia exacta con SBS.")
+            elif abs(clase_pred - int(y_cls_p[idx_ent])) <= 1:
+                st.warning("⚠️ Diferencia de 1 nivel con SBS.")
+            else:
+                st.error("❌ Divergencia significativa con SBS.")
+
+        st.divider()
+
+        col_pb, col_hist = st.columns([2, 1])
+        with col_pb:
+            st.plotly_chart(_barras_prob(probs_1d, clase_pred), use_container_width=True)
+        with col_hist:
+            st.subheader("Historial de entrada (meses 1-5)")
+            df_ent_hist = obtener_historia_entidad(entidad_sel)
+            df_in = df_ent_hist[df_ent_hist["mes_idx"] <= 5][["mes_idx"] + FEATURES].copy()
+            st.dataframe(
+                df_in.style.format(
+                    {"mes_idx": "{:.0f}", **{f: "{:.2f}" for f in FEATURES}}
+                ),
+                use_container_width=True, hide_index=True, height=280,
             )
 
-            fila_entidad = dataset_pred[dataset_pred["empresa"] == entidad_sel]
 
-            if fila_entidad.empty:
-                st.error(f"No se encontraron datos para: {entidad_sel}")
-            else:
-                fila = fila_entidad.iloc[0]
-                fila_dict = {f: fila[f] for f in FEATURES if f in fila.index}
-
-                try:
-                    modelo_pred = _solo_cargar_modelo()
-                    X_fila = escalar_fila(fila_dict)
-                    scores, clases, probs = predecir(modelo_pred, X_fila)
-                    score_pred = float(scores[0])
-                    clase_pred = int(clases[0])
-                    etiqueta_pred = obtener_etiqueta(clase_pred)
-                    probs_1d = probs[0]
-                except Exception as exc:
-                    st.error(f"Error en predicción: {exc}")
-                    st.stop()
-
-                # Clasificación real (SBS)
-                clase_real = fila.get("clasificacion_raw", "N/D")
-                score_real = float(fila.get(TARGET_CONTINUO, 0))
-
-                # Diseño del dashboard
-                st.subheader(f"📋 {entidad_sel}")
-                col_gauge, col_letra, col_comp = st.columns([2, 1, 2])
-
-                with col_gauge:
-                    st.plotly_chart(
-                        _gauge_score(score_pred, "Score predicho (red neuronal)"),
-                        use_container_width=True,
-                    )
-
-                with col_letra:
-                    _letra_grande(etiqueta_pred)
-
-                with col_comp:
-                    st.subheader("Comparación con SBS")
-                    delta = score_pred - score_real
-                    delta_label = "↑ Más riesgo" if delta > 0 else "↓ Menos riesgo" if delta < 0 else "—"
-                    ccc1, ccc2 = st.columns(2)
-                    ccc1.metric(
-                        "Clasificación SBS",
-                        clase_real,
-                        delta=None,
-                    )
-                    ccc2.metric(
-                        "Predicción modelo",
-                        etiqueta_pred,
-                        delta=f"{delta:+.2f} pts",
-                        delta_color="inverse",
-                    )
-                    st.metric(
-                        "Score SBS (ordinal)",
-                        f"{score_real:.1f}",
-                        help="Valor numérico de la clasificación SBS actual",
-                    )
-
-                    # Semáforo de concordancia
-                    if etiqueta_pred == clase_real:
-                        st.success("✅ El modelo coincide con la clasificación SBS.")
-                    else:
-                        idx_real = CLASES_LABELS.index(clase_real) if clase_real in CLASES_LABELS else -1
-                        if idx_real >= 0 and abs(clase_pred - idx_real) <= 1:
-                            st.warning("⚠️ Diferencia de 1 nivel con la SBS.")
-                        else:
-                            st.error("❌ Divergencia significativa con la SBS.")
-
-                st.divider()
-
-                # Probabilidades por clase
-                col_prob, col_feat = st.columns([2, 1])
-                with col_prob:
-                    st.plotly_chart(
-                        _barras_probabilidades(probs_1d, clase_pred),
-                        use_container_width=True,
-                    )
-                with col_feat:
-                    st.subheader("Valores de entrada")
-                    df_entrada = pd.DataFrame(
-                        [(k, f"{v:.4f}") for k, v in fila_dict.items()],
-                        columns=["Feature", "Valor"],
-                    )
-                    st.dataframe(df_entrada, use_container_width=True, hide_index=True, height=340)
-
-
-# ════════════════════════════════════════════════════════════════════════════════
-# TAB 4 — SIMULADOR (PRUEBAS DE ESTRÉS)
-# ════════════════════════════════════════════════════════════════════════════════
-
-with tab_simulador:
-    st.header("Simulador de pruebas de estrés")
+# ══════════════════════════════════════════════════════════════════════════════
+# TAB 4 — SIMULADOR (ESTRÉS EN MES 5 → PROYECCIÓN MES 6)
+# ══════════════════════════════════════════════════════════════════════════════
+with tab_sim:
+    st.header("Simulador de Estrés — Proyección del Mes 6")
     st.markdown(
-        "Ajusta los parámetros con los sliders para ver cómo la red neuronal "
-        "recalcula la predicción de riesgo en tiempo real."
+        "La LSTM usa la **historia real de los meses 1-4** de la entidad "
+        "seleccionada. Ajusta los sliders para modificar el **mes 5** "
+        "y observa cómo cambia la clasificación proyectada para el **mes 6 (septiembre)**."
     )
 
     if not MODEL_PATH.exists():
-        st.warning(
-            "Entrena el modelo primero desde la pestaña **📊 Datos**."
-        )
+        st.warning("Entrena el modelo en **📊 Datos** primero.")
+        st.stop()
+
+    try:
+        X_sim_all, _, _, entidades_sim, df_hist_sim = consolidar_y_construir_ventanas(forzar=False)
+    except Exception as exc:
+        st.error(f"Error al cargar datos para simulador: {exc}")
+        st.stop()
+
+    # ── Selector de entidad para el simulador ─────────────────────────────────
+    col_tipo_s, col_ent_s = st.columns([1, 2])
+    with col_tipo_s:
+        tipos_sim = sorted(df_hist_sim["tipo_entidad"].unique().tolist()) if "tipo_entidad" in df_hist_sim.columns else []
+        tipo_sim = st.selectbox("Tipo:", ["Todos"] + tipos_sim, key="tipo_sim")
+    with col_ent_s:
+        if tipo_sim != "Todos":
+            ents_sim = sorted(df_hist_sim[df_hist_sim["tipo_entidad"] == tipo_sim]["empresa"].unique().tolist())
+        else:
+            ents_sim = sorted(entidades_sim)
+        empresa_sim = st.selectbox("Entidad base:", ents_sim, key="ent_sim")
+
+    # ── Historia real (meses 1-4) ──────────────────────────────────────────────
+    try:
+        df_hist_ent = obtener_historia_entidad(empresa_sim)
+    except Exception as exc:
+        st.error(f"Historia no disponible para {empresa_sim}: {exc}")
+        st.stop()
+
+    df_hist_4 = df_hist_ent[df_hist_ent["mes_idx"] <= 4].sort_values("mes_idx")
+    df_mes5   = df_hist_ent[df_hist_ent["mes_idx"] == 5]
+
+    # Valores del mes 5 real (base de los sliders)
+    if df_mes5.empty:
+        vals_mes5_real = {f: float(df_hist_4.iloc[-1][f]) for f in FEATURES}
     else:
-        # ── Valores de referencia ─────────────────────────────────────────────
-        try:
-            dataset_sim = consolidar_dataset(forzar=False)
-            # Calcular percentiles para definir rangos de sliders
-            stats = dataset_sim[FEATURES].describe()
-        except Exception:
-            dataset_sim = pd.DataFrame()
-            stats = pd.DataFrame()
+        vals_mes5_real = {f: float(df_mes5.iloc[0][f]) for f in FEATURES}
 
-        def _rango(feat: str, default: float, lo: float, hi: float, step: float):
-            """Helper para obtener percentiles o usar rangos por defecto."""
-            if not stats.empty and feat in stats.columns:
-                p5 = stats.loc["min", feat]
-                p95 = stats.loc["max", feat]
-                return max(lo, p5), min(hi, p95)
-            return lo, hi
+    st.divider()
+    st.subheader("📋 Historia real — Meses 1 a 4")
+    st.dataframe(
+        df_hist_4[["mes_idx"] + FEATURES].style.format(
+            {"mes_idx": "{:.0f}", **{f: "{:.2f}" for f in FEATURES}}
+        ),
+        use_container_width=True, hide_index=True, height=200,
+    )
 
-        st.subheader("⚙️ Parámetros de simulación")
+    st.divider()
+    st.subheader("🎛️ Mes 5 simulado — Ajusta los parámetros")
+    st.caption(
+        "Los valores por defecto corresponden al mes 5 real de la entidad. "
+        "Modifícalos para simular escenarios de estrés."
+    )
 
-        col_s1, col_s2, col_s3 = st.columns(3)
+    col_s1, col_s2, col_s3 = st.columns(3)
 
-        # ── Sliders macroeconómicos ───────────────────────────────────────────
-        with col_s1:
-            st.markdown("**🌐 Variables macroeconómicas (BCRP)**")
-            pbi = st.slider(
-                "PBI real (var. % mensual)",
-                min_value=-5.0, max_value=10.0,
-                value=2.0, step=0.1,
-                help="Variación porcentual mensual del PBI real.",
-            )
-            inflacion = st.slider(
-                "Inflación IPC (% mensual)",
-                min_value=0.0, max_value=12.0,
-                value=3.5, step=0.1,
-                help="Índice de precios al consumidor — variación mensual.",
-            )
-            tipo_cambio = st.slider(
-                "Tipo de cambio USD/PEN",
-                min_value=2.5, max_value=5.0,
-                value=3.75, step=0.01,
-                help="Soles peruanos por un dólar americano.",
-            )
+    with col_s1:
+        st.markdown("**Indicadores de riesgo crediticio**")
+        morosidad = st.slider(
+            "Morosidad (%)", 0.5, 25.0,
+            float(round(vals_mes5_real["morosidad"], 2)), 0.1, key="s_mor",
+        )
+        liquidez_mn = st.slider(
+            "Liquidez MN (%)", 5.0, 100.0,
+            float(round(vals_mes5_real["liquidez_mn"], 2)), 0.5, key="s_lmn",
+        )
+        liquidez_me = st.slider(
+            "Liquidez ME (%)", 10.0, 150.0,
+            float(round(vals_mes5_real["liquidez_me"], 2)), 0.5, key="s_lme",
+        )
 
-        # ── Sliders microeconómicos ───────────────────────────────────────────
-        with col_s2:
-            st.markdown("**🏛️ Variables de la entidad (SBS)**")
-            morosidad = st.slider(
-                "Morosidad (%)",
-                min_value=0.5, max_value=20.0,
-                value=4.0, step=0.1,
-                help="Cartera atrasada / créditos directos.",
-            )
-            liquidez_mn = st.slider(
-                "Liquidez MN (%)",
-                min_value=5.0, max_value=80.0,
-                value=28.0, step=0.5,
-                help="Ratio de liquidez en moneda nacional.",
-            )
-            liquidez_me = st.slider(
-                "Liquidez ME (%)",
-                min_value=10.0, max_value=120.0,
-                value=50.0, step=0.5,
-                help="Ratio de liquidez en moneda extranjera.",
-            )
+    with col_s2:
+        st.markdown("**Solvencia y rentabilidad**")
+        solvencia = st.slider(
+            "Ratio capital global (%)", 8.0, 35.0,
+            float(round(vals_mes5_real["solvencia"], 2)), 0.1, key="s_sol",
+        )
+        roe = st.slider(
+            "ROE (%)", -15.0, 50.0,
+            float(round(vals_mes5_real["roe"], 2)), 0.5, key="s_roe",
+        )
+        roa = st.slider(
+            "ROA (%)", -3.0, 8.0,
+            float(round(vals_mes5_real["roa"], 2)), 0.1, key="s_roa",
+        )
 
-        with col_s3:
-            st.markdown("**📈 Rentabilidad y solvencia (SBS)**")
-            solvencia = st.slider(
-                "Ratio capital global (%)",
-                min_value=8.0, max_value=30.0,
-                value=15.0, step=0.1,
-                help="Patrimonio efectivo / activos ponderados por riesgo.",
-            )
-            roe = st.slider(
-                "ROE (%)",
-                min_value=-10.0, max_value=40.0,
-                value=12.0, step=0.5,
-                help="Retorno sobre patrimonio.",
-            )
-            roa = st.slider(
-                "ROA (%)",
-                min_value=-2.0, max_value=6.0,
-                value=1.5, step=0.1,
-                help="Retorno sobre activos.",
-            )
+    with col_s3:
+        st.markdown("**Variables macroeconómicas (BCRP)**")
+        pbi = st.slider(
+            "PBI real (var. % mensual)", -8.0, 12.0,
+            float(round(vals_mes5_real["pbi_real"], 2)), 0.1, key="s_pbi",
+        )
+        inflacion = st.slider(
+            "Inflación IPC (% mensual)", 0.0, 15.0,
+            float(round(vals_mes5_real["inflacion_ipc"], 2)), 0.1, key="s_inf",
+        )
+        tipo_cambio = st.slider(
+            "Tipo de cambio USD/PEN", 2.5, 5.5,
+            float(round(vals_mes5_real["tipo_cambio"], 2)), 0.01, key="s_tc",
+        )
 
-        # ── Predicción en tiempo real ─────────────────────────────────────────
-        fila_simulada = {
-            "morosidad": morosidad,
-            "liquidez_mn": liquidez_mn,
-            "liquidez_me": liquidez_me,
-            "solvencia": solvencia,
-            "roe": roe,
-            "roa": roa,
-            "pbi_real": pbi,
-            "inflacion_ipc": inflacion,
-            "tipo_cambio": tipo_cambio,
-        }
+    # ── Construcción de la secuencia (4 meses reales + mes 5 simulado) ────────
+    X4 = df_hist_4[FEATURES].values.astype(np.float32)  # (4, 9)
+    mes5_sim = {
+        "morosidad":    morosidad,
+        "liquidez_mn":  liquidez_mn,
+        "liquidez_me":  liquidez_me,
+        "solvencia":    solvencia,
+        "roe":          roe,
+        "roa":          roa,
+        "pbi_real":     pbi,
+        "inflacion_ipc": inflacion,
+        "tipo_cambio":  tipo_cambio,
+    }
 
+    # ── Predicción en tiempo real (se recalcula en cada cambio de slider) ──────
+    st.divider()
+    st.subheader("🔮 Proyección LSTM — Mes 6 (septiembre)")
+
+    col_lbl_real, col_lbl_sim = st.columns(2)
+    with col_lbl_real:
+        st.markdown("**Base: mes 5 real de la entidad**")
+    with col_lbl_sim:
+        st.markdown("**Escenario simulado (mes 5 modificado)**")
+
+    try:
+        modelo_sim = _cargar()
+
+        # Predicción base (usando mes 5 real)
+        idx_ent_sim = entidades_sim.index(empresa_sim)
+        X_base_sc = escalar_secuencia_una(X_sim_all[idx_ent_sim : idx_ent_sim + 1])
+        scores_base, clases_base, probs_base = predecir(modelo_sim, X_base_sc)
+        score_base = float(scores_base[0])
+        etiq_base  = obtener_etiqueta(int(clases_base[0]))
+
+        # Predicción simulada (mes 5 modificado)
+        X_sim_sc = construir_secuencia_simulada(X4, mes5_sim)
+        scores_sim, clases_sim, probs_sim = predecir(modelo_sim, X_sim_sc)
+        score_sim = float(scores_sim[0])
+        etiq_sim  = obtener_etiqueta(int(clases_sim[0]))
+
+        # Layout comparativo
+        col_g_real, col_l_real, col_g_sim, col_l_sim = st.columns([2, 1, 2, 1])
+
+        with col_g_real:
+            st.plotly_chart(_gauge(score_base, "Score base (mes 5 real)"), use_container_width=True)
+        with col_l_real:
+            _letra_grande(etiq_base, "Clase base")
+        with col_g_sim:
+            st.plotly_chart(_gauge(score_sim, "Score simulado (mes 5 modificado)"), use_container_width=True)
+        with col_l_sim:
+            _letra_grande(etiq_sim, "Clase proyectada")
+
+        # Impacto del estrés
         st.divider()
-        st.subheader("🔮 Predicción en tiempo real")
+        delta_sc = score_sim - score_base
+        delta_cls = int(clases_sim[0]) - int(clases_base[0])
 
-        try:
-            modelo_sim = _solo_cargar_modelo()
-            X_sim = escalar_fila(fila_simulada)
-            scores_sim, clases_sim, probs_sim = predecir(modelo_sim, X_sim)
-            score_s = float(scores_sim[0])
-            clase_s = int(clases_sim[0])
-            etiqueta_s = obtener_etiqueta(clase_s)
-            probs_s = probs_sim[0]
+        col_d1, col_d2, col_d3 = st.columns(3)
+        col_d1.metric("Score base", f"{score_base:.2f}")
+        col_d2.metric(
+            "Score simulado", f"{score_sim:.2f}",
+            delta=f"{delta_sc:+.2f} pts",
+            delta_color="inverse",
+        )
+        col_d3.metric(
+            "Cambio en clase",
+            f"{delta_cls:+d} nivel(es)" if delta_cls != 0 else "Sin cambio",
+        )
 
-            col_r1, col_r2, col_r3 = st.columns([2, 1, 2])
-
-            with col_r1:
-                st.plotly_chart(
-                    _gauge_score(score_s, "Score simulado"),
-                    use_container_width=True,
-                )
-
-            with col_r2:
-                _letra_grande(etiqueta_s)
-
-            with col_r3:
-                st.plotly_chart(
-                    _barras_probabilidades(probs_s, clase_s),
-                    use_container_width=True,
-                )
-
-            # Tabla resumen de la simulación
-            st.subheader("Resumen de la simulación")
-            resumen = pd.DataFrame(
-                [{"Parámetro": k, "Valor": f"{v:.4f}"} for k, v in fila_simulada.items()]
+        # Comparación de probabilidades
+        st.subheader("Probabilidades comparadas")
+        col_pb1, col_pb2 = st.columns(2)
+        with col_pb1:
+            st.plotly_chart(
+                _barras_prob(probs_base[0], int(clases_base[0])),
+                use_container_width=True,
             )
-            resumen.loc[len(resumen)] = {"Parámetro": "→ Score predicho", "Valor": f"{score_s:.4f}"}
-            resumen.loc[len(resumen)] = {"Parámetro": "→ Clase predicha", "Valor": etiqueta_s}
-            st.dataframe(resumen, use_container_width=True, hide_index=True)
+        with col_pb2:
+            st.plotly_chart(
+                _barras_prob(probs_sim[0], int(clases_sim[0])),
+                use_container_width=True,
+            )
 
-            # Alerta de riesgo extremo
-            if score_s >= 7.0:
-                st.error(
-                    f"⚠️ ALERTA: Score {score_s:.2f} — Nivel de riesgo ALTO ({etiqueta_s}). "
-                    "Los parámetros configurados indican una entidad en situación de estrés severo."
-                )
-            elif score_s >= 4.5:
-                st.warning(
-                    f"Precaución: Score {score_s:.2f} — Nivel de riesgo MODERADO ({etiqueta_s})."
-                )
-            else:
-                st.success(
-                    f"Score {score_s:.2f} — Nivel de riesgo BAJO ({etiqueta_s}). Situación estable."
-                )
+        # Alerta de riesgo
+        if score_sim >= 7.0:
+            st.error(
+                f"⚠️ ALERTA ESTRÉS SEVERO: Score simulado {score_sim:.2f} ({etiq_sim}). "
+                "Los parámetros del mes 5 proyectan una entidad en situación crítica para septiembre."
+            )
+        elif score_sim >= 4.5:
+            st.warning(f"Precaución: Score {score_sim:.2f} ({etiq_sim}) — Riesgo moderado.")
+        else:
+            st.success(f"Situación estable: Score {score_sim:.2f} ({etiq_sim}).")
 
-        except FileNotFoundError:
-            st.error("El scaler no está disponible. Entrena el modelo desde **📊 Datos** primero.")
-        except Exception as exc:
-            st.error(f"Error en simulación: {exc}")
-            logger.exception("Error en simulador")
+        # Detalle de la secuencia simulada
+        with st.expander("📋 Ver secuencia completa enviada a la LSTM"):
+            seq_df = df_hist_4[["mes_idx"] + FEATURES].copy()
+            mes5_row = pd.DataFrame([{"mes_idx": 5, **mes5_sim}])
+            seq_completa = pd.concat([seq_df, mes5_row], ignore_index=True)
+            seq_completa["rol"] = ["Historia real"] * 4 + ["⚡ Mes 5 simulado"]
+            st.dataframe(
+                seq_completa[["mes_idx", "rol"] + FEATURES].style.format(
+                    {"mes_idx": "{:.0f}", **{f: "{:.2f}" for f in FEATURES}}
+                ),
+                use_container_width=True, hide_index=True,
+            )
+
+    except FileNotFoundError as exc:
+        st.error(f"Scaler no disponible: {exc}")
+    except Exception as exc:
+        st.error(f"Error en simulación: {exc}")
+        logger.exception("Error en simulador")

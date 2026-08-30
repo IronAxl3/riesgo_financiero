@@ -1,19 +1,20 @@
 """
 model.py
-Arquitectura multi-task learning para predicción de riesgo financiero.
+Red neuronal LSTM multi-task para predicción de riesgo financiero.
 
-Capas compartidas:
-    Input(9) → Dense(128, relu) → Dropout(0.3)
-             → Dense(64, relu)  → Dropout(0.2)
-             → Dense(32, relu)
-
-Salidas:
-    score  : Dense(1, linear)      → score decimal continuo [1.0, 9.0]
-    clase  : Dense(9, softmax)     → probabilidad de cada categoría [A+ ... C-]
+Arquitectura:
+    Input(5, 9)
+        → LSTM(64, return_sequences=True) → Dropout(0.3)
+        → LSTM(32)                         → Dropout(0.2)
+        → Dense(16, relu)
+        ┌──────────────┐
+        ↓              ↓
+    Dense(1, linear)  Dense(9, softmax)
+    [score continuo]  [clase ordinal]
 
 Pérdidas:
-    score  : MSE
-    clase  : sparse_categorical_crossentropy
+    score : MSE          (peso 0.4)
+    clase : Sparse CE    (peso 0.6)
 """
 
 import logging
@@ -23,41 +24,41 @@ from pathlib import Path
 import numpy as np
 from sklearn.model_selection import train_test_split
 
-os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")  # Suprimir logs de CUDA
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
 logger = logging.getLogger(__name__)
 
-MODEL_PATH = Path("models/modelo_riesgo.keras")
-N_FEATURES = 9
-N_CLASES = 9
+MODEL_PATH    = Path("models/modelo_riesgo_lstm.keras")
+N_TIMESTEPS   = 5
+N_FEATURES    = 9
+N_CLASES      = 9
 CLASES_LABELS = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-"]
 
 
-def construir_modelo():
+def construir_modelo() -> "tf.keras.Model":  # type: ignore[name-defined]
     """
-    Construye y compila la red neuronal multi-task.
+    Construye y compila la LSTM multi-task.
 
     Retorna
     -------
-    tf.keras.Model
-        Modelo compilado con dos salidas: 'score' y 'clase'.
+    tf.keras.Model compilado con dos salidas: 'score' y 'clase'.
     """
     import tensorflow as tf
     from tensorflow import keras
 
-    entradas = keras.Input(shape=(N_FEATURES,), name="features")
+    entradas = keras.Input(shape=(N_TIMESTEPS, N_FEATURES), name="secuencia")
 
-    # Capas compartidas (trunk)
-    x = keras.layers.Dense(128, activation="relu", name="dense_1")(entradas)
-    x = keras.layers.Dropout(0.3, name="dropout_1")(x)
-    x = keras.layers.Dense(64, activation="relu", name="dense_2")(x)
-    x = keras.layers.Dropout(0.2, name="dropout_2")(x)
-    x = keras.layers.Dense(32, activation="relu", name="dense_3")(x)
+    # Tronco recurrente compartido
+    x = keras.layers.LSTM(64, return_sequences=True, name="lstm_1")(entradas)
+    x = keras.layers.Dropout(0.3, name="drop_1")(x)
+    x = keras.layers.LSTM(32, name="lstm_2")(x)
+    x = keras.layers.Dropout(0.2, name="drop_2")(x)
+    x = keras.layers.Dense(16, activation="relu", name="dense_trunk")(x)
 
     # Cabeza de regresión continua
     salida_score = keras.layers.Dense(1, activation="linear", name="score")(x)
 
-    # Cabeza de clasificación ordinal (9 clases)
+    # Cabeza de clasificación ordinal
     salida_clase = keras.layers.Dense(N_CLASES, activation="softmax", name="clase")(x)
 
     modelo = keras.Model(inputs=entradas, outputs=[salida_score, salida_clase])
@@ -75,69 +76,82 @@ def construir_modelo():
         },
     )
 
-    logger.info("Modelo construido: %d parámetros.", modelo.count_params())
+    logger.info(
+        "Modelo LSTM construido: %d parámetros totales.", modelo.count_params()
+    )
     return modelo
+
+
+def _augmentar(
+    X: np.ndarray,
+    y_cont: np.ndarray,
+    y_cls: np.ndarray,
+    factor: int = 15,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Duplica el dataset con ruido gaussiano leve cuando el dataset es pequeño.
+    Útil para evitar overfitting con pocos registros reales.
+    """
+    rng = np.random.default_rng(42)
+    Xs, ycs, yks = [X], [y_cont], [y_cls]
+    std_global = X.std(axis=(0, 1), keepdims=True)  # (1, 1, 9)
+    for _ in range(factor - 1):
+        ruido = rng.normal(0, 0.02 * std_global, X.shape).astype(np.float32)
+        Xs.append(X + ruido)
+        ycs.append(y_cont)
+        yks.append(y_cls)
+    return np.concatenate(Xs), np.concatenate(ycs), np.concatenate(yks)
 
 
 def entrenar_modelo(
     X: np.ndarray,
     y_continuo: np.ndarray,
     y_clase: np.ndarray,
-    epochs: int = 100,
-    batch_size: int = 16,
+    epochs: int = 120,
+    batch_size: int = 32,
     test_size: float = 0.2,
 ) -> tuple:
     """
-    Entrena el modelo multi-task y guarda los pesos.
+    Entrena la LSTM multi-task y serializa el modelo.
 
     Parámetros
     ----------
-    X           : array escalado (n, N_FEATURES)
-    y_continuo  : array float (n,)  — score decimal
-    y_clase     : array int   (n,)  — índice de clase 0-8
-    epochs      : épocas de entrenamiento
-    batch_size  : tamaño del lote
-    test_size   : proporción del conjunto de prueba
+    X         : (n, 5, 9) — secuencias escaladas
+    y_continuo: (n,)      — score decimal [1.0, 9.0]
+    y_clase   : (n,)      — índice 0-8
+    epochs    : épocas máximas (Early Stopping puede reducirlas)
+    batch_size: tamaño de lote
+    test_size : proporción de evaluación
 
     Retorna
     -------
-    modelo : tf.keras.Model
-    history : keras History
-    resultados_test : dict con métricas en test
+    modelo, history, metricas_test
     """
     import tensorflow as tf
 
-    # División train/test
-    idx = np.arange(len(X))
-    if len(idx) < 5:
-        # Dataset muy pequeño: duplicar para poder entrenar
-        logger.warning("Dataset pequeño (%d muestras). Duplicando para entrenamiento.", len(X))
-        X = np.tile(X, (20, 1))
-        y_continuo = np.tile(y_continuo, 20)
-        y_clase = np.tile(y_clase, 20)
-        # Añadir ruido leve
-        rng = np.random.default_rng(42)
-        X = X + rng.normal(0, 0.05, X.shape).astype(np.float32)
+    # Augmentación si el dataset es pequeño
+    if len(X) < 60:
+        logger.info("Dataset pequeño (%d muestras). Aplicando augmentación.", len(X))
+        X, y_continuo, y_clase = _augmentar(X, y_continuo, y_clase, factor=20)
+        logger.info("Post-augmentación: %d muestras.", len(X))
 
     X_tr, X_te, yc_tr, yc_te, yk_tr, yk_te = train_test_split(
-        X, y_continuo, y_clase, test_size=test_size, random_state=42
+        X, y_continuo, y_clase,
+        test_size=test_size,
+        random_state=42,
+        stratify=y_clase if len(np.unique(y_clase)) > 1 else None,
     )
 
     modelo = construir_modelo()
 
     callbacks = [
         tf.keras.callbacks.EarlyStopping(
-            monitor="val_loss",
-            patience=15,
-            restore_best_weights=True,
-            verbose=0,
+            monitor="val_loss", patience=20,
+            restore_best_weights=True, verbose=0,
         ),
         tf.keras.callbacks.ReduceLROnPlateau(
-            monitor="val_loss",
-            factor=0.5,
-            patience=8,
-            min_lr=1e-6,
-            verbose=0,
+            monitor="val_loss", factor=0.5,
+            patience=10, min_lr=1e-6, verbose=0,
         ),
     ]
 
@@ -151,68 +165,59 @@ def entrenar_modelo(
         verbose=0,
     )
 
-    # Evaluación final
-    resultados = modelo.evaluate(
+    metricas = modelo.evaluate(
         X_te,
         {"score": yc_te, "clase": yk_te},
         verbose=0,
         return_dict=True,
     )
-    logger.info("Resultados test — MAE score: %.4f | Accuracy clase: %.4f",
-                resultados.get("score_mae", float("nan")),
-                resultados.get("clase_accuracy", float("nan")))
+    logger.info(
+        "Evaluación final — MAE score: %.4f | Accuracy clase: %.4f",
+        metricas.get("score_mae", float("nan")),
+        metricas.get("clase_accuracy", float("nan")),
+    )
 
-    # Guardar modelo
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     modelo.save(MODEL_PATH)
-    logger.info("Modelo guardado en %s.", MODEL_PATH)
+    logger.info("Modelo LSTM guardado en %s.", MODEL_PATH)
 
-    return modelo, history, resultados
+    return modelo, history, metricas
 
 
 def cargar_modelo():
-    """
-    Carga el modelo serializado desde disco.
-
-    Retorna
-    -------
-    tf.keras.Model
-    """
+    """Carga el modelo LSTM serializado desde disco."""
     import tensorflow as tf
 
     if not MODEL_PATH.exists():
         raise FileNotFoundError(
             f"Modelo no encontrado en {MODEL_PATH}. "
-            "Ejecuta el entrenamiento desde la pestaña 'Datos'."
+            "Entrena primero desde la pestaña Datos."
         )
     modelo = tf.keras.models.load_model(MODEL_PATH)
-    logger.info("Modelo cargado desde %s.", MODEL_PATH)
+    logger.info("Modelo LSTM cargado desde %s.", MODEL_PATH)
     return modelo
 
 
 def predecir(modelo, X_scaled: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Realiza predicción con el modelo multi-task.
+    Predicción multi-task con la LSTM.
 
     Parámetros
     ----------
-    modelo    : modelo Keras cargado
-    X_scaled  : array (n, N_FEATURES)
+    modelo   : modelo Keras cargado
+    X_scaled : (n, 5, 9) escalado
 
     Retorna
     -------
-    scores    : np.ndarray (n,)   — valor continuo [1.0, 9.0]
-    clases    : np.ndarray (n,)   — índice de clase 0-8
-    probs     : np.ndarray (n, 9) — probabilidades softmax
+    scores  : (n,)    — valor continuo [1.0, 9.0]
+    clases  : (n,)    — índice de clase [0, 8]
+    probs   : (n, 9)  — probabilidades softmax
     """
     resultados = modelo.predict(X_scaled, verbose=0)
     scores_raw = resultados[0].flatten()
     probs = resultados[1]
-
-    # Clamp score al rango [1, 9]
     scores = np.clip(scores_raw, 1.0, 9.0)
     clases = np.argmax(probs, axis=1)
-
     return scores, clases, probs
 
 
@@ -226,13 +231,7 @@ def obtener_etiqueta(idx_clase: int) -> str:
 def matriz_confusion_historica(
     modelo, X_scaled: np.ndarray, y_clase: np.ndarray
 ) -> np.ndarray:
-    """
-    Calcula la matriz de confusión sobre el conjunto completo.
-
-    Retorna
-    -------
-    np.ndarray (9, 9)
-    """
+    """Calcula la matriz de confusión (9×9) sobre el dataset histórico."""
     from sklearn.metrics import confusion_matrix
     _, clases_pred, _ = predecir(modelo, X_scaled)
     return confusion_matrix(y_clase, clases_pred, labels=list(range(N_CLASES)))
@@ -240,16 +239,17 @@ def matriz_confusion_historica(
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
+    from src.preprocessing import consolidar_y_construir_ventanas, escalar_secuencias
 
-    from src.preprocessing import consolidar_dataset, escalar_features
+    X, y_cont, y_cls, entidades, _ = consolidar_y_construir_ventanas(forzar=False)
+    X_sc = escalar_secuencias(X, entrenar=True)
 
-    dataset = consolidar_dataset(forzar=False)
-    X, y_cont, y_clase = escalar_features(dataset, entrenar=True)
+    logger.info("Iniciando entrenamiento LSTM...")
+    modelo, hist, metricas = entrenar_modelo(X_sc, y_cont, y_cls, epochs=80)
 
-    logger.info("Iniciando entrenamiento...")
-    modelo, historia, metricas = entrenar_modelo(X, y_cont, y_clase, epochs=80)
-
-    # Prueba de predicción
-    scores, clases, probs = predecir(modelo, X[:3])
+    scores, clases, probs = predecir(modelo, X_sc[:3])
     for i, (s, c) in enumerate(zip(scores, clases)):
-        print(f"  Muestra {i+1}: score={s:.2f} | clase={obtener_etiqueta(c)} | real={obtener_etiqueta(y_clase[i])}")
+        print(
+            f"  [{entidades[i]}] score={s:.2f} | pred={obtener_etiqueta(c)} "
+            f"| real={obtener_etiqueta(y_cls[i])}"
+        )
