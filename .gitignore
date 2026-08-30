@@ -1,0 +1,41 @@
+# Entorno virtual
+venv/
+.venv/
+env/
+
+# Datos crudos y procesados (pueden contener info sensible)
+data/raw/
+data/processed/
+
+# Modelos entrenados (archivos grandes)
+models/*.keras
+models/*.h5
+models/*.pkl
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+
+# Scaler y encoders serializados
+*.joblib
+
+# Streamlit cache
+.streamlit/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Variables de entorno
+.env
