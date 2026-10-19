@@ -1,233 +1,268 @@
 """
 preprocessing.py
-Construye ventanas temporales de 6 periodos para alimentar la LSTM.
-
-Diseno de ventanas:
-    Meses 1-5 (t-5 a t-1) -> X[entidad] shape (5, N_FEATURES)
-    Mes 6 (septiembre)     -> y[entidad] = clasificacion_ordinal [0-8]
-
-Cada paso de tiempo combina:
-    - 6 features micro de la entidad (ratios SBS)
-    - 3 features macro del BCRP (PBI, inflacion, TC)
-    -> N_FEATURES = 9 por paso de tiempo
-
-El scaler se ajusta sobre la vista 2D (n_muestras*5, N_FEATURES)
-para ser equivalente a StandardScaler estandar.
+Construye ventanas temporales deslizantes (Sliding Windows de 5 meses) sobre el
+histórico real (SBS + BCRP), genera las etiquetas evolutivas CAMEL/SBS,
+divide Train/Test por entidad (0% fuga de datos) y ajusta el StandardScaler
+exclusivamente sobre el conjunto de entrenamiento.
 """
 
 import logging
-from pathlib import Path
-
 import joblib
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
+from src.config import (
+    CLASES_LABELS,
+    DATA_PROCESSED_DIR,
+    DATASET_PATH,
+    FEATURES,
+    FEATURES_MACRO,
+    FEATURES_MICRO,
+    HISTORIA_PATH,
+    N_CLASES,
+    N_FEATURES,
+    N_TIMESTEPS,
+    SCALER_PATH,
+    TARGET_CLASE,
+    TARGET_CONT,
+)
+
 logger = logging.getLogger(__name__)
 
-# =============================================================================
-# CONSTANTES -- definidas antes de cualquier import del proyecto para que
-# siempre esten disponibles aunque alguna dependencia falle al importar.
-# =============================================================================
-FEATURES_MICRO = ["morosidad", "liquidez_mn", "liquidez_me", "solvencia", "roe", "roa"]
-FEATURES_MACRO = ["pbi_real", "inflacion_ipc", "tipo_cambio"]
-FEATURES       = FEATURES_MICRO + FEATURES_MACRO   # 9 features en total
-N_FEATURES     = len(FEATURES)                      # 9
-N_TIMESTEPS    = 5                                  # pasos de tiempo de entrada
-TARGET_CLASE   = "clasificacion_ordinal"
-TARGET_CONT    = "score_continuo"
 
-SCALER_PATH  = Path("models/scaler.joblib")
-DATASET_PATH = Path("data/processed/dataset_lstm.parquet")
-HISTORIA_PATH = Path("data/processed/historia_entidades.parquet")
-
-
-# =============================================================================
-# CONSTRUCCION DEL DATASET
-# Los imports del proyecto se realizan dentro de las funciones (carga diferida)
-# para evitar que un fallo de importacion externo impida cargar las constantes.
-# =============================================================================
-
-def consolidar_y_construir_ventanas(forzar: bool = False) -> tuple[
-    np.ndarray,   # X      (n, 5, 9)
-    np.ndarray,   # y_cont (n,)
-    np.ndarray,   # y_cls  (n,)  indices 0-8
-    list,         # entidades
-    pd.DataFrame, # df_historia -- 6 meses por entidad
-]:
+def consolidar_y_construir_ventanas(
+    forzar: bool = False,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], pd.DataFrame]:
     """
-    Construye las ventanas temporales para LSTM.
-
-    Retorna
-    -------
-    X         : (n_entidades, N_TIMESTEPS, N_FEATURES)
-    y_cont    : (n_entidades,) -- score decimal [1.0, 9.0]
-    y_cls     : (n_entidades,) -- indice de clase [0, 8]
-    entidades : lista de nombres de entidades (mismo orden que X)
-    df_hist   : DataFrame con toda la historia (6 meses x entidades)
+    Cruza los ratios reales de la SBS con las series reales del BCRP por 'periodo' (YYYY-MM)
+    y construye todas las ventanas deslizantes de 5 meses consecutivos.
     """
-    # Imports diferidos del proyecto
-    from src.data_bcrp import obtener_macroeconomicos          # noqa: PLC0415
-    from src.data_sbs_ratios import obtener_ratios_sbs         # noqa: PLC0415
-    from src.data_sbs_target import obtener_clasificaciones_sbs # noqa: PLC0415
+    from src.data_bcrp import obtener_macroeconomicos
+    from src.data_sbs_ratios import obtener_ratios_sbs
+    from src.data_sbs_target import (
+        evaluar_secuencia_camel_sbs,
+        obtener_clasificaciones_sbs,
+    )
 
-    if DATASET_PATH.exists() and HISTORIA_PATH.exists() and not forzar:
-        logger.info("Cargando ventanas LSTM desde cache.")
+    x_path = DATA_PROCESSED_DIR / "X.npy"
+    if (
+        DATASET_PATH.exists()
+        and HISTORIA_PATH.exists()
+        and x_path.exists()
+        and not forzar
+    ):
+        logger.info("Cargando ventanas temporales desde caché (%s).", DATASET_PATH)
         df_hist = pd.read_parquet(HISTORIA_PATH)
         X, y_cont, y_cls, entidades = _cargar_arrays_cacheados()
         return X, y_cont, y_cls, entidades, df_hist
 
-    logger.info("Construyendo ventanas temporales (6 meses) para LSTM...")
+    logger.info("Construyendo ventanas deslizantes con datos reales SBS + BCRP...")
 
-    # 1. Datos fuente
-    df_macro  = obtener_macroeconomicos(n_meses=6)
     df_ratios = obtener_ratios_sbs(forzar=forzar)
+    df_macro = obtener_macroeconomicos(forzar=forzar).reset_index()
     df_clases = obtener_clasificaciones_sbs(forzar=forzar)
+    mapa_clases_final = df_clases.set_index("empresa").to_dict(orient="index")
 
-    # 2. Para cada entidad, construir la secuencia de 6 meses
-    entidades_validas = []
-    X_list      = []
-    y_cont_list = []
-    y_cls_list  = []
-    hist_rows   = []
+    # Cruce exacto por periodo cronológico ISO 'YYYY-MM'
+    df_full = pd.merge(df_ratios, df_macro, on="periodo", how="left")
+    df_full = df_full.sort_values(["empresa", "periodo"]).reset_index(drop=True)
 
-    empresas = df_ratios["empresa"].unique()
-    for empresa in empresas:
-        df_ent = (
-            df_ratios[df_ratios["empresa"] == empresa]
-            .sort_values("periodo")
-            .reset_index(drop=True)
-        )
-        if len(df_ent) < 5:
-            df_ent = _completar_periodos(df_ent, min_periodos=6)
+    # Si algún periodo antiguo no tuviera dato macro puntual, propagar temporalmente
+    df_full[FEATURES_MACRO] = df_full[FEATURES_MACRO].ffill().bfill()
 
-        secuencia = _alinear_con_macro(df_ent, df_macro)
-        if secuencia is None or len(secuencia) < 6:
-            continue
+    entidades_validas: list[str] = []
+    periodos_fin_ventana: list[str] = []
+    X_list: list[np.ndarray] = []
+    hist_rows: list[dict] = []
 
-        fila_clase = df_clases[df_clases["empresa"] == empresa]
-        if fila_clase.empty:
-            continue
+    for empresa, df_ent in df_full.groupby("empresa", sort=True):
+        df_ent = df_ent.sort_values("periodo").reset_index(drop=True)
+        tipo_ent = str(df_ent["tipo_entidad"].iloc[0])
 
-        ordinal   = int(fila_clase.iloc[0][TARGET_CLASE])
-        clase_idx = ordinal - 1   # 1-9 -> 0-8
+        # Si una entidad tiene menos de 5 reportes (ej. 3 meses), rellenar al inicio para su historia en UI
+        if len(df_ent) < N_TIMESTEPS:
+            n_pad = N_TIMESTEPS - len(df_ent)
+            pad_df = pd.concat([df_ent.iloc[[0]]] * n_pad, ignore_index=True)
+            df_ent_padded = pd.concat([pad_df, df_ent], ignore_index=True)
+        else:
+            df_ent_padded = df_ent
 
-        # Historial completo (6 meses) para el simulador
-        for mes_idx, (_, row_hist) in enumerate(secuencia.iterrows()):
+        # Guardar siempre la última secuencia de 5 meses para todas las 113 entidades en historia_entidades.parquet
+        ultimos_5_df = df_ent_padded.tail(N_TIMESTEPS).reset_index(drop=True)
+        for idx_m, row_hist in ultimos_5_df.iterrows():
             hist_rows.append({
-                "empresa":     empresa,
-                "tipo_entidad": df_ent["tipo_entidad"].iloc[0] if "tipo_entidad" in df_ent.columns else "N/D",
-                "mes_idx":     mes_idx + 1,
-                **{f: float(row_hist.get(f, np.nan)) for f in FEATURES},
+                "empresa": str(empresa),
+                "tipo_entidad": tipo_ent,
+                "periodo": str(row_hist["periodo"]),
+                "mes_idx": int(idx_m + 1),
+                **{f: float(row_hist[f]) for f in FEATURES},
             })
 
-        # X = primeros 5 meses
-        X_ent = secuencia.iloc[:5][FEATURES].values.astype(np.float32)
-        X_list.append(X_ent)
-        y_cont_list.append(float(ordinal))
-        y_cls_list.append(clase_idx)
-        entidades_validas.append(empresa)
+        # Generar ventanas deslizantes de 5 meses
+        n_ventanas = len(df_ent_padded) - N_TIMESTEPS + 1
+        for i in range(n_ventanas):
+            ventana = df_ent_padded.iloc[i : i + N_TIMESTEPS]
+            X_ent = ventana[FEATURES].values.astype(np.float32)
+            X_list.append(X_ent)
+            entidades_validas.append(str(empresa))
+            periodos_fin_ventana.append(str(ventana["periodo"].iloc[-1]))
 
     if not X_list:
-        raise RuntimeError(
-            "No se pudo construir ninguna ventana temporal. "
-            "Verifica que los datos de ratios y clasificaciones esten disponibles."
-        )
+        raise RuntimeError("No se pudo construir ninguna ventana temporal.")
 
-    X       = np.stack(X_list).astype(np.float32)
-    y_cont  = np.array(y_cont_list, dtype=np.float32)
-    y_cls   = np.array(y_cls_list, dtype=np.int32)
+    X = np.stack(X_list).astype(np.float32)
+    y_cont, y_cls = evaluar_secuencia_camel_sbs(X)
+
+    # Alinear la última ventana de cada entidad con el catálogo oficial sbs_clasificaciones.parquet
+    df_meta = pd.DataFrame({
+        "empresa": entidades_validas,
+        "periodo_fin": periodos_fin_ventana,
+    })
+    ultimos_indices = df_meta.groupby("empresa").tail(1).index
+    for idx_u in ultimos_indices:
+        emp = entidades_validas[idx_u]
+        if emp in mapa_clases_final:
+            y_cont[idx_u] = float(mapa_clases_final[emp]["score_continuo"])
+            y_cls[idx_u] = int(mapa_clases_final[emp]["clasificacion_ordinal"]) - 1
+
     df_hist = pd.DataFrame(hist_rows)
 
-    HISTORIA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # Persistir dataset_lstm.parquet (resuelve F1: caché real de ventanas)
+    DATA_PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    df_dataset_resumen = pd.DataFrame({
+        "empresa": entidades_validas,
+        "periodo": periodos_fin_ventana,
+        TARGET_CONT: y_cont,
+        TARGET_CLASE: y_cls + 1,
+        "clasificacion_raw": [CLASES_LABELS[c] for c in y_cls],
+        **{f"{f}_t5": X[:, -1, idx_f] for idx_f, f in enumerate(FEATURES)},
+    })
+    df_dataset_resumen.to_parquet(DATASET_PATH, index=False)
     df_hist.to_parquet(HISTORIA_PATH, index=False)
     _guardar_arrays(X, y_cont, y_cls, entidades_validas)
 
     logger.info(
-        "Ventanas construidas: X=%s | %d entidades.", X.shape, len(entidades_validas)
+        "Ventanas construidas: X=%s a partir de %d entidades únicas. Distribución clases: %s",
+        X.shape,
+        len(set(entidades_validas)),
+        pd.Series([CLASES_LABELS[c] for c in y_cls]).value_counts().to_dict(),
     )
     return X, y_cont, y_cls, entidades_validas, df_hist
 
 
-def _alinear_con_macro(df_ent: pd.DataFrame, df_macro: pd.DataFrame) -> pd.DataFrame | None:
-    """
-    Combina ratios micro de la entidad con macro del BCRP.
-    Produce exactamente 6 filas con FEATURES completas.
-    """
-    df_ent_sorted = df_ent.sort_values("periodo").reset_index(drop=True)
-
-    while len(df_ent_sorted) < 6:
-        fila_extra = df_ent_sorted.iloc[-1:].copy()
-        df_ent_sorted = pd.concat([df_ent_sorted, fila_extra], ignore_index=True)
-
-    df_ent_sorted = df_ent_sorted.iloc[-6:].reset_index(drop=True)
-
-    registros = []
-    for i in range(6):
-        row_micro = df_ent_sorted.iloc[i]
-        row_macro = df_macro.iloc[i] if i < len(df_macro) else df_macro.iloc[-1]
-        fila = {}
-        for f in FEATURES_MICRO:
-            fila[f] = float(row_micro.get(f, np.nan))
-        for f in FEATURES_MACRO:
-            fila[f] = float(row_macro.get(f, np.nan))
-        registros.append(fila)
-
-    df_seq = pd.DataFrame(registros).ffill().bfill()
-
-    if df_seq[FEATURES].isnull().any().any():
-        return None
-    return df_seq
+def _guardar_arrays(
+    X: np.ndarray,
+    y_cont: np.ndarray,
+    y_cls: np.ndarray,
+    entidades: list[str],
+) -> None:
+    DATA_PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    np.save(DATA_PROCESSED_DIR / "X.npy", X)
+    np.save(DATA_PROCESSED_DIR / "y_cont.npy", y_cont)
+    np.save(DATA_PROCESSED_DIR / "y_cls.npy", y_cls)
+    pd.Series(entidades).to_csv(
+        DATA_PROCESSED_DIR / "entidades.csv", index=False, header=False
+    )
 
 
-def _completar_periodos(df: pd.DataFrame, min_periodos: int = 6) -> pd.DataFrame:
-    """Repite filas hacia atras hasta alcanzar min_periodos."""
-    while len(df) < min_periodos:
-        df = pd.concat([df.iloc[:1], df], ignore_index=True)
-    return df
-
-
-def _guardar_arrays(X, y_cont, y_cls, entidades):
-    arr = Path("data/processed")
-    arr.mkdir(parents=True, exist_ok=True)
-    np.save(arr / "X.npy", X)
-    np.save(arr / "y_cont.npy", y_cont)
-    np.save(arr / "y_cls.npy", y_cls)
-    pd.Series(entidades).to_csv(arr / "entidades.csv", index=False, header=False)
-
-
-def _cargar_arrays_cacheados():
-    arr = Path("data/processed")
-    X       = np.load(arr / "X.npy")
-    y_cont  = np.load(arr / "y_cont.npy")
-    y_cls   = np.load(arr / "y_cls.npy")
-    entidades = pd.read_csv(arr / "entidades.csv", header=None)[0].tolist()
+def _cargar_arrays_cacheados() -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
+    X = np.load(DATA_PROCESSED_DIR / "X.npy")
+    y_cont = np.load(DATA_PROCESSED_DIR / "y_cont.npy")
+    y_cls = np.load(DATA_PROCESSED_DIR / "y_cls.npy")
+    entidades = pd.read_csv(DATA_PROCESSED_DIR / "entidades.csv", header=None)[0].tolist()
     return X, y_cont, y_cls, entidades
 
 
-# =============================================================================
-# ESCALADO
-# =============================================================================
-
-def escalar_secuencias(X: np.ndarray, entrenar: bool = True) -> np.ndarray:
+def dividir_por_entidad_y_escalar(
+    X: np.ndarray,
+    y_cont: np.ndarray,
+    y_cls: np.ndarray,
+    entidades: list[str],
+    test_size: float = 0.20,
+    random_state: int = 42,
+    guardar_scaler: bool = True,
+) -> tuple[
+    np.ndarray, np.ndarray,
+    np.ndarray, np.ndarray,
+    np.ndarray, np.ndarray,
+    list[str], list[str],
+    StandardScaler,
+]:
     """
-    Escala secuencias 3D (n, timesteps, features) con StandardScaler.
-    Opera en vista 2D: (n*timesteps, features).
+    Divide el dataset agrupando estrictamente por entidad financiera (0% fuga de datos:
+    ninguna entidad de test aparece en train) de forma estratificada por su clase modal,
+    y ajusta el StandardScaler ÚNICAMENTE sobre X_train.
+    """
+    rng = np.random.default_rng(random_state)
+    df_idx = pd.DataFrame({
+        "idx": np.arange(len(entidades)),
+        "empresa": entidades,
+        "y_cls": y_cls,
+    })
+
+    # Clase modal de cada entidad para estratificar la partición de empresas
+    clase_por_empresa = (
+        df_idx.groupby("empresa")["y_cls"]
+        .agg(lambda s: int(s.mode().iloc[0]))
+        .reset_index()
+    )
+
+    empresas_test: set[str] = set()
+    for _, grp in clase_por_empresa.groupby("y_cls"):
+        emps = grp["empresa"].to_numpy(dtype=object).copy()
+        rng.shuffle(emps)
+        if len(emps) >= 2:
+            n_te = max(1, int(round(len(emps) * test_size)))
+            empresas_test.update(emps[:n_te].tolist())
+
+    mask_test = np.array([e in empresas_test for e in entidades], dtype=bool)
+    mask_train = ~mask_test
+
+    X_tr_raw, X_te_raw = X[mask_train], X[mask_test]
+    yc_tr, yc_te = y_cont[mask_train], y_cont[mask_test]
+    yk_tr, yk_te = y_cls[mask_train], y_cls[mask_test]
+
+    ent_tr = sorted(set(np.array(entidades)[mask_train].tolist()))
+    ent_te = sorted(set(np.array(entidades)[mask_test].tolist()))
+
+    # Verificación estricta de cero fuga de entidades
+    interseccion = set(ent_tr) & set(ent_te)
+    assert len(interseccion) == 0, f"Fuga detectada en entidades: {interseccion}"
+
+    # Ajustar StandardScaler SOLO sobre X_train
+    n_tr, t, f = X_tr_raw.shape
+    n_te = X_te_raw.shape[0]
+    scaler = StandardScaler()
+    X_tr = scaler.fit_transform(X_tr_raw.reshape(n_tr * t, f)).reshape(n_tr, t, f).astype(np.float32)
+    X_te = scaler.transform(X_te_raw.reshape(n_te * t, f)).reshape(n_te, t, f).astype(np.float32)
+
+    if guardar_scaler:
+        SCALER_PATH.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(scaler, SCALER_PATH)
+        logger.info("StandardScaler ajustado solo en train y guardado en %s.", SCALER_PATH)
+
+    logger.info(
+        "Split por entidad completado: Train=%d ventanas (%d entidades) | Test=%d ventanas (%d entidades) | Solapamiento=0%%.",
+        len(X_tr), len(ent_tr), len(X_te), len(ent_te),
+    )
+    return X_tr, X_te, yc_tr, yc_te, yk_tr, yk_te, ent_tr, ent_te, scaler
+
+
+def escalar_secuencias(X: np.ndarray, entrenar: bool = False) -> np.ndarray:
+    """
+    Escala un tensor 3D (N, 5, 9). Por seguridad (F5), `entrenar=False` por defecto
+    para no sobreescribir el scaler entrenado sobre X_train.
     """
     n, t, f = X.shape
     X2d = X.reshape(n * t, f)
 
-    if entrenar:
+    if entrenar or not SCALER_PATH.exists():
         scaler = StandardScaler()
         X2d_sc = scaler.fit_transform(X2d)
         SCALER_PATH.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(scaler, SCALER_PATH)
-        logger.info("Scaler ajustado sobre %d filas 2D.", n * t)
     else:
-        if not SCALER_PATH.exists():
-            raise FileNotFoundError(
-                f"Scaler no encontrado en {SCALER_PATH}. Entrena el modelo primero."
-            )
         scaler = joblib.load(SCALER_PATH)
         X2d_sc = scaler.transform(X2d)
 
@@ -235,17 +270,6 @@ def escalar_secuencias(X: np.ndarray, entrenar: bool = True) -> np.ndarray:
 
 
 def escalar_secuencia_una(X_seq: np.ndarray) -> np.ndarray:
-    """
-    Escala una secuencia unica para inferencia.
-
-    Parametros
-    ----------
-    X_seq : (1, 5, 9) o (5, 9)
-
-    Retorna
-    -------
-    np.ndarray (1, 5, 9)
-    """
     if X_seq.ndim == 2:
         X_seq = X_seq[np.newaxis, ...]
     n, t, f = X_seq.shape
@@ -254,47 +278,26 @@ def escalar_secuencia_una(X_seq: np.ndarray) -> np.ndarray:
     return X2d_sc.reshape(n, t, f).astype(np.float32)
 
 
-def construir_secuencia_simulada(
-    historia_4_meses: np.ndarray,
-    mes5_features: dict,
-) -> np.ndarray:
-    """
-    Combina los 4 meses reales con el mes 5 simulado y retorna la secuencia escalada.
-
-    Parametros
-    ----------
-    historia_4_meses : (4, 9) -- meses 1-4 en escala original
-    mes5_features    : dict con claves = FEATURES
-
-    Retorna
-    -------
-    np.ndarray (1, 5, 9) escalado
-    """
+def construir_secuencia_simulada(historia_4_meses: np.ndarray, mes5_features: dict) -> np.ndarray:
     mes5 = np.array([[mes5_features[f] for f in FEATURES]], dtype=np.float32)
-    secuencia = np.concatenate([historia_4_meses, mes5], axis=0)   # (5, 9)
+    secuencia = np.concatenate([historia_4_meses, mes5], axis=0)
     return escalar_secuencia_una(secuencia)
 
 
 def obtener_historia_entidad(empresa: str) -> pd.DataFrame:
-    """
-    Retorna el DataFrame con los 6 meses de historia de una entidad.
-    """
-    if not HISTORIA_PATH.exists():
-        raise FileNotFoundError(
-            "Historia no encontrada. Ejecuta 'consolidar_y_construir_ventanas' primero."
-        )
     df = pd.read_parquet(HISTORIA_PATH)
-    return (
-        df[df["empresa"] == empresa]
-        .sort_values("mes_idx")
-        .reset_index(drop=True)
-    )
+    return df[df["empresa"] == empresa].sort_values("mes_idx").reset_index(drop=True)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
     X, y_cont, y_cls, entidades, df_hist = consolidar_y_construir_ventanas(forzar=True)
-    X_sc = escalar_secuencias(X, entrenar=True)
-    print(f"X shape: {X_sc.shape}")
-    print(f"Clases unicas: {sorted(set(y_cls.tolist()))}")
-    print(f"Entidades: {len(entidades)}")
+    X_tr, X_te, yc_tr, yc_te, yk_tr, yk_te, ent_tr, ent_te, scaler = (
+        dividir_por_entidad_y_escalar(X, y_cont, y_cls, entidades)
+    )
+    print(f"X total shape      : {X.shape}")
+    print(f"X_train / X_test   : {X_tr.shape} / {X_te.shape}")
+    print(f"Entidades Train/Te : {len(ent_tr)} / {len(ent_te)} (Intersección: {len(set(ent_tr) & set(ent_te))})")
+    print(f"Scaler scale_      : {np.round(scaler.scale_, 4)}")
+    print(f"Clases en Train    : {np.unique(yk_tr).tolist()}")
+    print(f"Clases en Test     : {np.unique(yk_te).tolist()}")
