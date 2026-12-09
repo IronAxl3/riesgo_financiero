@@ -44,30 +44,90 @@ Panel interactivo con **4 redes neuronales multi-task** (`LSTM`, `GRU`, `CNN-1D`
 # Instalar dependencias
 pip install -r requirements.txt
 
-# (Opcional) Reconstruir preprocesamiento y re-entrenar las 4 redes neuronales
-python -m src.preprocessing
-python -m src.model
-
-# Iniciar el panel web Streamlit
+# Iniciar el panel web Streamlit con los modelos ya entrenados
 streamlit run app.py
+```
+
+> Los comandos legacy `python -m src.preprocessing` y `python -m src.model`
+> quedaron deshabilitados: el target CAMEL sintético fue eliminado para evitar
+> fuga de datos. El nuevo flujo experimental se describe en la sección
+> **Pipeline Modular v2**.
+
+## Indicadores Anuales SBS (Opcional)
+
+Descarga los reportes oficiales de **indicadores financieros al cierre de diciembre**
+de bancos, financieras, cajas municipales y cajas rurales (2012 en adelante).
+Sirven para contrastar los ratios calculados por el pipeline con la fuente oficial.
+
+```powershell
+# Descargar todos los tipos y años disponibles (por defecto 2012 → año anterior)
+python -m src.data_sbs_anual
+
+# Rango y tipos específicos
+python -m src.data_sbs_anual --desde 2012 --hasta 2025 --tipos Banco Caja_Rural
+```
+
+Los archivos se guardan en `data/raw/sbs_anual/` con la nomenclatura oficial
+`{Tipo}_{Codigo}_di{Anio}.xls`. Este módulo es independiente del entrenamiento:
+no modifica los datos procesados ni los modelos.
+
+## Pipeline Modular v2
+
+Además del panel Streamlit, el repositorio incluye un pipeline modular para la
+evaluación académica rigurosa: 4 familias de modelos (lineal, Random Forest,
+Gradient Boosting y redes neuronales), validación temporal sin fuga de datos y
+métricas OOF por tipología y periodo.
+
+```bash
+# 1. Extracción: indicadores anuales SBS, macro BCRP y clasificaciones oficiales
+python -m src.data_sbs_anual
+python -m src.extract.sbs_anual_parser
+python -m src.extract.bcrp_macro
+python -m src.extract.sbs_clasificaciones
+
+# 2. Limpieza y consolidación del target oficial
+python -m src.clean.entity_catalog
+python -m src.clean.sbs_financials
+python -m src.clean.target_consolidation
+
+# 3. Panel, features, entrenamiento y evaluación
+python -m src.features.build_panel
+python -m src.models.train_all
+python -m src.evaluation.metrics
+```
+
+> El portal de clasificaciones de la SBS bloquea descargas automatizadas (WAF).
+> Si `src.extract.sbs_clasificaciones` no puede descargar, coloca los cortes
+> manuales en `data/raw/sbs_clasificaciones/` y ejecuta
+> `python -m src.clean.target_consolidation`.
+
+Suite de pruebas:
+
+```bash
+pytest -q
 ```
 
 ## Estructura del Proyecto
 
 ```
 riesgo_financiero/
-├── app.py                              # Aplicación web Streamlit (4 pestañas y 4 redes)
-├── requirements.txt                    # Dependencias del proyecto
+├── app.py                          # Panel Streamlit (4 pestañas y 4 redes)
+├── requirements.txt                # Dependencias del proyecto
 ├── src/
-│   ├── config.py                       # Constantes, rutas y clasificación de subsistemas SBS
-│   ├── data_bcrp.py                    # Extracción API REST BCRP (PN01728AM, PN01273PM, PN01207PM)
-│   ├── data_sbs_ratios.py              # Cálculo contable de 6 ratios SBS y normalización YYYY-MM
-│   ├── data_sbs_target.py              # Motor CAMEL/SBS y detección de entidades desaparecidas (>2m)
-│   ├── preprocessing.py                # Ventanas deslizantes, split por entidad (0% fuga) y StandardScaler
-│   ├── model.py                        # Entrenamiento y evaluación de las 4 redes (LSTM, GRU, CNN-1D, MLP)
-│   └── baseline.py                     # Comparativa frente a red estática de 1 solo mes
+│   ├── config.py                   # Constantes, rutas y reglas de tipología SBS
+│   ├── data_sbs_anual.py           # Descarga de indicadores anuales SBS (cierre diciembre)
+│   ├── extract/                    # BCRP macro, parser anual SBS y clasificaciones oficiales
+│   ├── clean/                      # Catálogo de entidades, ratios y consolidación del target
+│   ├── features/                   # Panel semestral y tensor secuencial sin fuga
+│   ├── validation/                 # Expanding/Rolling window y preprocesamiento por fold
+│   ├── models/                     # Lineal, Random Forest, GBDT, MLP/LSTM y orquestador
+│   ├── evaluation/                 # Métricas OOF, matrices de confusión y figuras
+│   ├── model.py                    # App: entrenamiento legacy de las 4 redes
+│   └── preprocessing.py            # App: ventanas, split y scaler legacy
+├── tests/                          # Suite pytest (20 pruebas)
+├── reports/                        # Auditorías y resultados de evaluación
 ├── data/
-│   ├── raw/                            # Estados financieros crudos SBS (ESF y ER)
-│   └── processed/                      # Parquets y tensores procesados (SBS + BCRP)
-└── models/                             # 4 modelos .keras, scaler.joblib y metricas_modelos.json
+│   ├── raw/                        # ESF/ER, indicadores anuales y cortes SBS
+│   └── processed/                  # Parquets y tensores procesados (SBS + BCRP)
+└── models/                         # Modelos .keras, scaler.joblib y métricas
 ```

@@ -1,0 +1,151 @@
+﻿entidad_raw,incluida,entity_id,nombre_canonico,tipo_entidad,tipo_entidad_vigente,motivo_exclusion,en_esf_er,en_sbs_anual,en_clasificaciones_raw,match_entity_id_en_esf,pct_match_clasif_vs_esf,pct_match_anual_vs_esf
+B. Interamericano de Finanzas,True,BANBIF,Banco Interamericano de Finanzas,Banco,Banco,,False,True,False,True,,98.33
+Banco Interamericano de Finanzas,True,BANBIF,Banco Interamericano de Finanzas,Banco,Banco,,True,False,False,True,,98.33
+B. De Comercio,True,BANCOM,Banco de Comercio,Banco,Banco,,False,True,False,True,,98.33
+BANCOM,True,BANCOM,Banco de Comercio,Banco,Banco,,False,True,False,True,,98.33
+Banco de Comercio,True,BANCOM,Banco de Comercio,Banco,Banco,,True,False,False,True,,98.33
+Alfin Banco,True,BANCO_ALFIN,Banco Alfin,Banco,Banco,,False,True,False,True,,98.33
+B. Azteca Perú,True,BANCO_ALFIN,Banco Alfin,Banco,Banco,,False,True,False,True,,98.33
+Banco Alfin,True,BANCO_ALFIN,Banco Alfin,Banco,Banco,,True,False,False,True,,98.33
+Banco Azteca,True,BANCO_ALFIN,Banco Alfin,Banco,Banco,,True,False,False,True,,98.33
+B. BCI Perú,True,BANCO_BCI,Banco BCI Perú,Banco,Banco,,False,True,False,True,,98.33
+BCI Perú,True,BANCO_BCI,Banco BCI Perú,Banco,Banco,,True,False,False,True,,98.33
+B. BBVA Perú,True,BANCO_CONTINENTAL,Banco BBVA Perú,Banco,Banco,,False,True,False,True,,98.33
+B. Continental,True,BANCO_CONTINENTAL,Banco BBVA Perú,Banco,Banco,,False,True,False,True,,98.33
+Banco Continental,True,BANCO_CONTINENTAL,Banco BBVA Perú,Banco,Banco,,True,False,False,True,,98.33
+B. De Crédito del Perú (con sucursales en el exterior),True,BANCO_CREDITO,Banco de Crédito del Perú,Banco,Banco,,False,True,False,True,,98.33
+Banco de Crédito,True,BANCO_CREDITO,Banco de Crédito del Perú,Banco,Banco,,True,False,False,True,,98.33
+B. Falabella Perú,True,BANCO_FALABELLA,Banco Falabella,Banco,Banco,,False,True,False,True,,98.33
+Banco Falabella,True,BANCO_FALABELLA,Banco Falabella,Banco,Banco,,True,False,False,True,,98.33
+B. GNB,True,BANCO_GNB,Banco GNB,Banco,Banco,,False,True,False,True,,98.33
+B. GNB**,True,BANCO_GNB,Banco GNB,Banco,Banco,,False,True,False,True,,98.33
+Banco GNB,True,BANCO_GNB,Banco GNB,Banco,Banco,,True,False,False,True,,98.33
+Banco HSBC,True,BANCO_GNB,Banco GNB,Banco,Banco,,True,False,False,True,,98.33
+HSBC Bank Perú,True,BANCO_GNB,Banco GNB,Banco,Banco,,False,True,False,True,,98.33
+B. ICBC,True,BANCO_ICBC,Banco ICBC,Banco,Banco,,False,True,False,True,,98.33
+Banco ICBC,True,BANCO_ICBC,Banco ICBC,Banco,Banco,,True,False,False,True,,98.33
+Nacion,True,BANCO_NACION,Banco de la Nación,Banco,Banco,,True,False,False,True,,98.33
+B. Financiero,True,BANCO_PICHINCHA,Banco Pichincha,Banco,Banco,,False,True,False,True,,98.33
+B. Pichincha,True,BANCO_PICHINCHA,Banco Pichincha,Banco,Banco,,False,True,False,True,,98.33
+Banco Financiero,True,BANCO_PICHINCHA,Banco Pichincha,Banco,Banco,,True,False,False,True,,98.33
+Banco Pichincha,True,BANCO_PICHINCHA,Banco Pichincha,Banco,Banco,,True,False,False,True,,98.33
+B. Ripley,True,BANCO_RIPLEY,Banco Ripley,Banco,Banco,,False,True,False,True,,98.33
+Banco Ripley,True,BANCO_RIPLEY,Banco Ripley,Banco,Banco,,True,False,False,True,,98.33
+B. Santander Perú,True,BANCO_SANTANDER,Banco Santander Perú,Banco,Banco,,False,True,False,True,,98.33
+Banco Santander,True,BANCO_SANTANDER,Banco Santander Perú,Banco,Banco,,True,False,False,True,,98.33
+B. China Perú,True,BANK_OF_CHINA,Bank of China (Perú),Banco,Banco,,False,True,False,True,,98.33
+BANK OF CHINA (PERU),True,BANK_OF_CHINA,Bank of China (Perú),Banco,Banco,,True,False,False,True,,98.33
+Bank of China,True,BANK_OF_CHINA,Bank of China (Perú),Banco,Banco,,False,True,False,True,,98.33
+Citibank,True,CITIBANK,Citibank del Perú,Banco,Banco,,True,True,False,True,,98.33
+Compartamos Banco,True,COMPARTAMOS,Compartamos Banco,Banco,Banco,,True,True,False,True,,98.33
+Compartamos Financiera,True,COMPARTAMOS,Compartamos Banco,Banco,Financiera,,True,True,False,True,,98.33
+Deutsche Bank,True,DEUTSCHE_BANK,Deutsche Bank Perú,Banco,Banco,,True,False,False,True,,98.33
+Deutsche Bank Perú,True,DEUTSCHE_BANK,Deutsche Bank Perú,Banco,Banco,,False,True,False,True,,98.33
+Interbank,True,INTERBANK,Interbank,Banco,Banco,,True,True,False,True,,98.33
+Interbank (con sucursales en el exterior,True,INTERBANK,Interbank,Banco,Banco,,False,True,False,True,,98.33
+Interbank (con sucursales en el exterior),True,INTERBANK,Interbank,Banco,Banco,,False,True,False,True,,98.33
+JP Morgan,True,JP_MORGAN,JP Morgan Banco de Inversión,Banco,Banco,,True,False,False,True,,98.33
+Mibanco,True,MIBANCO,Mibanco,Banco,Banco,,True,True,False,True,,98.33
+Financiera Santander Consumer S.A.,True,SANTANDER_CONSUMER,Santander Consumer Bank,Banco,Financiera,,True,False,False,True,,98.33
+Santander Consumer Bank,True,SANTANDER_CONSUMER,Santander Consumer Bank,Banco,Banco,,False,True,False,True,,98.33
+Santander Consumer Bank S.A,True,SANTANDER_CONSUMER,Santander Consumer Bank,Banco,Banco,,True,False,False,True,,98.33
+Scotiabank,True,SCOTIABANK,Scotiabank Perú,Banco,Banco,,True,False,False,True,,98.33
+Scotiabank Perú,True,SCOTIABANK,Scotiabank Perú,Banco,Banco,,False,True,False,True,,98.33
+Scotiabank Perú (con Sucursales en el Exterior),True,SCOTIABANK,Scotiabank Perú,Banco,Banco,,False,True,False,True,,98.33
+CMAC Arequipa,True,CMAC_AREQUIPA,CMAC Arequipa,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Cusco,True,CMAC_CUSCO,CMAC Cusco,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Del Santa,True,CMAC_DEL_SANTA,CMAC Del Santa,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Huancayo,True,CMAC_HUANCAYO,CMAC Huancayo,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Ica,True,CMAC_ICA,CMAC Ica,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Maynas,True,CMAC_MAYNAS,CMAC Maynas,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Paita,True,CMAC_PAITA,CMAC Paita,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Pisco,True,CMAC_PISCO,CMAC Pisco,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Piura,True,CMAC_PIURA,CMAC Piura,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Sullana,True,CMAC_SULLANA,CMAC Sullana,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Tacna,True,CMAC_TACNA,CMAC Tacna,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMAC Trujillo,True,CMAC_TRUJILLO,CMAC Trujillo,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CMCP Lima,True,CMCP_LIMA,CMCP Lima,Caja Municipal,Caja Municipal,,True,True,False,True,,98.33
+CRAC Cajamarca,True,CRAC_CAJAMARCA,CRAC Cajamarca,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+B. Cencosud,True,CRAC_CENCOSUD_SCOTIA,CRAC Cencosud Scotia,Caja Rural,Banco,,False,True,False,True,,98.33
+Banco Cencosud,True,CRAC_CENCOSUD_SCOTIA,CRAC Cencosud Scotia,Caja Rural,Banco,,True,False,False,True,,98.33
+CAJA CAT PERU,True,CRAC_CENCOSUD_SCOTIA,CRAC Cencosud Scotia,Caja Rural,Caja Rural,,True,False,False,True,,98.33
+CRAC CAT,True,CRAC_CENCOSUD_SCOTIA,CRAC Cencosud Scotia,Caja Rural,Caja Rural,,False,True,False,True,,98.33
+CRAC Cencosud Scotia,True,CRAC_CENCOSUD_SCOTIA,CRAC Cencosud Scotia,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Chavín,True,CRAC_CHAVIN,CRAC Chavín,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Chavín (*),True,CRAC_CHAVIN,CRAC Chavín,Caja Rural,Caja Rural,,False,True,False,True,,98.33
+CRAC Del Centro,True,CRAC_DEL_CENTRO,CRAC Del Centro,Caja Rural,Caja Rural,,True,False,False,True,,98.33
+CRAC del Centro,True,CRAC_DEL_CENTRO,CRAC Del Centro,Caja Rural,Caja Rural,,False,True,False,True,,98.33
+Incasa,True,CRAC_INCASA,CRAC Incasa,Caja Rural,Caja Rural,,True,False,False,True,,98.33
+CRAC Incasur,True,CRAC_INCASUR,CRAC Incasur,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Libertadores Ayacucho,True,CRAC_LIBERTADORES_AYACUCHO,CRAC Libertadores Ayacucho,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Los Andes,True,CRAC_LOS_ANDES,CRAC Los Andes,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Nuestra Gente,True,CRAC_NUESTRA_GENTE,CRAC Nuestra Gente,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Profinanzas,True,CRAC_PROFINANZAS,CRAC Profinanzas,Caja Rural,Caja Rural,,True,False,False,True,,98.33
+CRAC Prymera,True,CRAC_PRYMERA,CRAC Prymera,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Raíz,True,CRAC_RAIZ,CRAC Raíz,Caja Rural,Caja Rural,,True,True,False,True,,98.33
+CRAC Señor De Luren,True,CRAC_SENOR_DE_LUREN,CRAC Señor de Luren,Caja Rural,Caja Rural,,True,False,False,True,,98.33
+CRAC Señor de Luren,True,CRAC_SENOR_DE_LUREN,CRAC Señor de Luren,Caja Rural,Caja Rural,,False,True,False,True,,98.33
+CRAC Señor de Sipán,True,CRAC_SIPAN,CRAC Señor de Sipán,Caja Rural,Caja Rural,,True,False,False,True,,98.33
+CRAC Sipán,True,CRAC_SIPAN,CRAC Señor de Sipán,Caja Rural,Caja Rural,,False,True,False,True,,98.33
+Amérika Financiera,True,AMERIKA_FINANCIERA,Amérika Financiera,Financiera,Financiera,,True,True,False,True,,98.33
+CRAC Credinka,True,CREDINKA,Financiera Credinka,Financiera,Caja Rural,,True,True,False,True,,98.33
+Financiera Credinka,True,CREDINKA,Financiera Credinka,Financiera,Financiera,,True,True,False,True,,98.33
+Crediscotia Financiera,True,CREDISCOTIA,Crediscotia Financiera,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Confianza,True,FINANCIERA_CONFIANZA,Financiera Confianza,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Crear,True,FINANCIERA_CREAR,Financiera Crear,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Edyficar,True,FINANCIERA_EDYFICAR,Financiera Edyficar,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Efectiva,True,FINANCIERA_EFECTIVA,Financiera Efectiva,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Nueva Visión,True,FINANCIERA_NUEVA_VISION,Financiera Nueva Visión,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Oh!,True,FINANCIERA_OH,Financiera Oh!,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera UNO,True,FINANCIERA_OH,Financiera Oh!,Financiera,Financiera,,False,True,False,True,,98.33
+Financiera Uno,True,FINANCIERA_OH,Financiera Oh!,Financiera,Financiera,,True,False,False,True,,98.33
+Financiera Proempresa,True,FINANCIERA_PROEMPRESA,Financiera Proempresa,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Qapaq,True,FINANCIERA_QAPAQ,Financiera Qapaq,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Qapaq**,True,FINANCIERA_QAPAQ,Financiera Qapaq,Financiera,Financiera,,False,True,False,True,,98.33
+Financiera Surgir,True,FINANCIERA_SURGIR,Financiera Surgir,Financiera,Financiera,,False,True,False,False,,98.33
+Financiera TFC,True,FINANCIERA_TFC,Financiera TFC,Financiera,Financiera,,True,False,False,True,,98.33
+Financiera TFC S.A.,True,FINANCIERA_TFC,Financiera TFC,Financiera,Financiera,,False,True,False,True,,98.33
+Financiera Universal,True,FINANCIERA_UNIVERSAL,Financiera Universal,Financiera,Financiera,,True,True,False,True,,98.33
+Financiera Universal **,True,FINANCIERA_UNIVERSAL,Financiera Universal,Financiera,Financiera,,False,True,False,True,,98.33
+Mitsui Auto Finance,True,MITSUI_AUTO_FINANCE,Mitsui Auto Finance,Financiera,Financiera,,True,True,False,True,,98.33
+Agrobanco,False,,,,,banca_estatal_segundo_piso_o_fomento,True,False,False,False,,98.33
+America Factoring,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+Banco de Crédito Oficina Perú,False,,,,,duplicado_contable_oficina_peru,True,False,False,False,,98.33
+COFIDE,False,,,,,banca_estatal_segundo_piso_o_fomento,True,False,False,False,,98.33
+Corfid,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+EC Acceso Crediticio,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+EC Alternativa,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+EC Inversiones La Cruz,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+EC Santander Consumo,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+EC Total Servicios Financieros,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+EC Vivela,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+EC Volvo Finance,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Acceso Crediticio,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Alternativa,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme BBVA Consumer Finance,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Credijet,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Credivisión,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme GMG,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Inversiones La Cruz,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Marcimex,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Micasita,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Nueva Visión,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Proempresa,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Progreso,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Pronegocios,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Raíz,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Santander Consumo,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Solidaridad,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+Edpyme Total Servicios Financieros,False,,,,,edpyme_o_empresa_de_creditos,True,False,False,False,,98.33
+FIDUPERU,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+FONDO MIVIVIENDA,False,,,,,banca_estatal_segundo_piso_o_fomento,True,False,False,False,,98.33
+Factoring Total,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+Interbank Oficina Perú,False,,,,,duplicado_contable_oficina_peru,True,False,False,False,,98.33
+La Fiduciaria,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+Leasing Perú,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+Leasing Total,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+Mitsui Masa Leasing,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+Scotiabank Oficina Perú,False,,,,,duplicado_contable_oficina_peru,True,False,False,False,,98.33
+Solución Administradora Hipotecaria,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+Sura EAH,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
+VOLVO LEASING PERU,False,,,,,otra_tipologia_fuera_de_rubrica,True,False,False,False,,98.33
