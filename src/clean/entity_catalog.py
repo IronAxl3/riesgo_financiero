@@ -78,6 +78,7 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
             ("Banco BBVA Perú", "Banco"),
             ("BBVA Perú", "Banco"),
             ("BBVA Continental", "Banco"),
+            ("BBVA", "Banco"),
         ),
     ),
     DefinicionEntidad(
@@ -195,6 +196,7 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
             ("Banco Santander", "Banco"),
             ("B. Santander Perú", "Banco"),
             ("Banco Santander Perú", "Banco"),
+            ("Santander Peru", "Banco"),
         ),
     ),
     DefinicionEntidad(
@@ -202,11 +204,13 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
         nombre_canonico="Santander Consumer Bank",
         tipo_entidad="Banco",
         alias_vigentes=(
+            ("Crediscotia Financiera", "Financiera"),
             ("Financiera Santander Consumer S.A.", "Financiera"),
             ("Financiera Santander Consumer", "Financiera"),
             ("Santander Consumer Bank S.A", "Banco"),
             ("Santander Consumer Bank S.A.", "Banco"),
             ("Santander Consumer Bank", "Banco"),
+            ("BN. SANTANDER CONS.", "Banco"),
         ),
     ),
     DefinicionEntidad(
@@ -256,6 +260,7 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
             ("BCI Perú", "Banco"),
             ("B. BCI Perú", "Banco"),
             ("Banco BCI Perú", "Banco"),
+            ("Banco BCI", "Banco"),
         ),
     ),
     DefinicionEntidad(
@@ -288,12 +293,6 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
     ),
     # ─── FINANCIERAS ─────────────────────────────────────────────────────────
     DefinicionEntidad(
-        entity_id="CREDISCOTIA",
-        nombre_canonico="Crediscotia Financiera",
-        tipo_entidad="Financiera",
-        alias_vigentes=(("Crediscotia Financiera", "Financiera"),),
-    ),
-    DefinicionEntidad(
         entity_id="FINANCIERA_CONFIANZA",
         nombre_canonico="Financiera Confianza",
         tipo_entidad="Financiera",
@@ -303,13 +302,19 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
         entity_id="FINANCIERA_EFECTIVA",
         nombre_canonico="Financiera Efectiva",
         tipo_entidad="Financiera",
-        alias_vigentes=(("Financiera Efectiva", "Financiera"),),
+        alias_vigentes=(
+            ("Financiera Efectiva", "Financiera"),
+            ("Banco Efectiva", "Banco"),
+        ),
     ),
     DefinicionEntidad(
         entity_id="FINANCIERA_PROEMPRESA",
         nombre_canonico="Financiera Proempresa",
         tipo_entidad="Financiera",
-        alias_vigentes=(("Financiera Proempresa", "Financiera"),),
+        alias_vigentes=(
+            ("Financiera Proempresa", "Financiera"),
+            ("FINANC. PROEMPRESA", "Financiera"),
+        ),
     ),
     DefinicionEntidad(
         entity_id="FINANCIERA_QAPAQ",
@@ -328,6 +333,8 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
             ("Financiera Uno", "Financiera"),
             ("Financiera UNO", "Financiera"),
             ("Financiera Oh!", "Financiera"),
+            ("INFINANCE XP S.A.", "Financiera"),
+            ("INFINANCE XP", "Financiera"),
         ),
     ),
     DefinicionEntidad(
@@ -338,6 +345,7 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
             ("CRAC Credinka", "Caja Rural"),
             ("Caja Rural de Ahorro y Crédito Credinka", "Caja Rural"),
             ("Financiera Credinka", "Financiera"),
+            ("FINANC. CREDINKA", "Financiera"),
         ),
     ),
     DefinicionEntidad(
@@ -347,13 +355,17 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
         alias_vigentes=(
             ("Financiera TFC", "Financiera"),
             ("Financiera TFC S.A.", "Financiera"),
+            ("FINANCIERA TFC EL", "Financiera"),
         ),
     ),
     DefinicionEntidad(
         entity_id="AMERIKA_FINANCIERA",
         nombre_canonico="Amérika Financiera",
         tipo_entidad="Financiera",
-        alias_vigentes=(("Amérika Financiera", "Financiera"),),
+        alias_vigentes=(
+            ("Amérika Financiera", "Financiera"),
+            ("AMERIKA FINANC. EL", "Financiera"),
+        ),
     ),
     DefinicionEntidad(
         entity_id="FINANCIERA_EDYFICAR",
@@ -590,6 +602,7 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
         alias_vigentes=(
             ("CRAC Libertadores Ayacucho", "Caja Rural"),
             ("Caja Rural de Ahorro y Crédito Libertadores de Ayacucho", "Caja Rural"),
+            ("CAJA LOS LIBERTADORE", "Caja Rural"),
         ),
     ),
     DefinicionEntidad(
@@ -635,6 +648,7 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
         alias_vigentes=(
             ("CRAC Raíz", "Caja Rural"),
             ("Caja Rural de Ahorro y Crédito Raíz", "Caja Rural"),
+            ("CRAC Raíz en Liquida", "Caja Rural"),
         ),
     ),
     DefinicionEntidad(
@@ -645,6 +659,7 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
             ("CRAC Señor De Luren", "Caja Rural"),
             ("CRAC Señor de Luren", "Caja Rural"),
             ("Caja Rural de Ahorro y Crédito Señor de Luren", "Caja Rural"),
+            ("CR SR LUREN EL", "Caja Rural"),
         ),
     ),
     DefinicionEntidad(
@@ -655,11 +670,13 @@ CATALOGO_ENTIDADES: tuple[DefinicionEntidad, ...] = (
             ("CRAC Señor de Sipán", "Caja Rural"),
             ("CRAC Sipán", "Caja Rural"),
             ("Caja Rural de Ahorro y Crédito Señor de Sipán", "Caja Rural"),
+            ("CRAC SIPAN LIQUID.", "Caja Rural"),
         ),
     ),
 )
 
 _EXCLUSIONES_EXPLICITAS: dict[str, str] = {
+    "BANPRUEBA": "entidad_prueba_interna_sbs",
     "BANCO DE CREDITO OFICINA PERU": "duplicado_contable_oficina_peru",
     "INTERBANK OFICINA PERU": "duplicado_contable_oficina_peru",
     "SCOTIABANK OFICINA PERU": "duplicado_contable_oficina_peru",
@@ -746,7 +763,7 @@ def resolver_entidad(nombre_raw: object, tipo_raw: object | None = None) -> dict
 
     # 2. Exclusión por tipología ajena (EDPYME, EC, Seguros, Cooperativas, AFP, Fondos)
     tipo_raw_norm = normalizar_clave_entidad(tipo_raw) if tipo_raw is not None else ""
-    if re.search(r"\bEDPYME\b|^EC\s|\bEMPRESA DE CREDITOS?\b", clave) or "EDPYME" in tipo_raw_norm:
+    if re.search(r"\bEDPYME\b|^EC\s|\bEMPRESA DE CREDITOS?\b|\bEMP CRED\b", f"{clave} {tipo_raw_norm}"):
         return {
             "entidad_raw": nombre_str,
             "incluida": False,
@@ -757,7 +774,7 @@ def resolver_entidad(nombre_raw: object, tipo_raw: object | None = None) -> dict
             "motivo_exclusion": "edpyme_o_empresa_de_creditos",
         }
     if re.search(
-        r"\b(SEGURO|ASEGURADORA|COOPERATIVA|COOPAC|AFP|FONDO MUTUO|FIDEICOMISO|AFIANZADORA|LEASING|FACTORING)\b",
+        r"\b(SEGURO|SEGUROS|ASEGURADORA|COOPERATIVA|COOPAC|AFP|FONDO|FIDEICOMISO|AFIANZADORA|LEASING|FACTORING)\b",
         f"{clave} {tipo_raw_norm}",
     ):
         return {
@@ -823,13 +840,16 @@ def generar_auditoria_homologacion(
         )
 
     clasif_ents: set[str] = set()
+    mapa_tipo_clasif: dict[str, str] = {}
     if clasif_raw_path.exists():
-        clasif_ents = set(
-            pd.read_parquet(clasif_raw_path, columns=["entidad_raw"])["entidad_raw"]
-            .dropna()
+        df_cl = pd.read_parquet(clasif_raw_path, columns=["entidad_raw", "tipo_entidad_raw"]).dropna(subset=["entidad_raw"])
+        df_cl["entidad_raw"] = df_cl["entidad_raw"].astype(str).str.strip()
+        clasif_ents = set(df_cl["entidad_raw"].unique())
+        mapa_tipo_clasif = (
+            df_cl.drop_duplicates("entidad_raw")
+            .set_index("entidad_raw")["tipo_entidad_raw"]
             .astype(str)
-            .str.strip()
-            .unique()
+            .to_dict()
         )
 
     todas_crudas = sorted(esf_ents | anual_ents | clasif_ents)
@@ -844,9 +864,9 @@ def generar_auditoria_homologacion(
         if resolver_entidad(e)["incluida"]
     }
     ids_clasif = {
-        resolver_entidad(e)["entity_id"]
+        resolver_entidad(e, mapa_tipo_clasif.get(e))["entity_id"]
         for e in clasif_ents
-        if resolver_entidad(e)["incluida"]
+        if resolver_entidad(e, mapa_tipo_clasif.get(e))["incluida"]
     }
 
     pct_match_clasif = (
@@ -862,7 +882,7 @@ def generar_auditoria_homologacion(
 
     filas: list[dict[str, Any]] = []
     for raw in todas_crudas:
-        res = resolver_entidad(raw)
+        res = resolver_entidad(raw, mapa_tipo_clasif.get(raw))
         eid = res["entity_id"]
         filas.append({
             "entidad_raw": raw,

@@ -518,6 +518,56 @@ def _leer_tablas_desde_archivo(ruta: Path) -> tuple[list[pd.DataFrame], str | No
     raise RuntimeError(f"No se pudo leer {ruta} con motores {motores}: {ultimo_err}")
 
 
+def _parsear_gridstyle_sbs(html: str, periodo_default: str) -> pd.DataFrame | None:
+    """
+    Parser específico para la tabla HTML oficial exportada por `MostrarResumenClasificaciones.aspx`
+    (`<table class="gridStyle">` con `<tr class="gridHeader">`, `<tr class="data">` y
+    celdas anidadas `<table class="tblInnerResumen"><td class="categoria">`).
+    """
+    soup = BeautifulSoup(html, "lxml")
+    tabla = soup.find("table", class_="gridStyle")
+    if tabla is None:
+        return None
+
+    tr_hdr = tabla.find("tr", class_="gridHeader")
+    if tr_hdr is None:
+        return None
+    headers = [_normalizar_texto(th.get_text(" ", strip=True)) for th in tr_hdr.find_all(["th", "td"], recursive=False)]
+    if len(headers) < 3:
+        return None
+
+    agencias = headers[2:]
+    registros: list[dict[str, Any]] = []
+    for tr in tabla.find_all("tr", class_="data"):
+        tds = tr.find_all("td", recursive=False)
+        if len(tds) < 3:
+            continue
+        tipo_raw = _normalizar_texto(tds[0].get_text(" ", strip=True))
+        ent_raw = _normalizar_texto(tds[1].get_text(" ", strip=True))
+        if not ent_raw:
+            continue
+
+        for idx_ag, nombre_ag in enumerate(agencias):
+            col_pos = 2 + idx_ag
+            if col_pos >= len(tds):
+                break
+            td = tds[col_pos]
+            td_cat = td.find("td", class_="categoria")
+            calif_txt = td_cat.get_text(" ", strip=True) if td_cat is not None else td.get_text(" ", strip=True)
+            calif = _normalizar_texto(calif_txt).upper().replace(" ", "")
+            if calif and calif not in ("NAN", "NONE", "-", "N.D.", "S.I."):
+                registros.append({
+                    "periodo": periodo_default,
+                    "tipo_entidad_raw": tipo_raw or "NO_ESPECIFICADO",
+                    "entidad_raw": ent_raw,
+                    "clasificadora": nombre_ag,
+                    "clasificacion_raw": calif,
+                    "fecha_informacion": None,
+                })
+
+    return pd.DataFrame(registros, columns=COLUMNAS_SALIDA)
+
+
 def parsear_corte_clasificaciones(
     ruta: Path,
     periodo_hint: str | None = None,
@@ -527,6 +577,15 @@ def parsear_corte_clasificaciones(
     periodo | tipo_entidad_raw | entidad_raw | clasificadora | clasificacion_raw | fecha_informacion
     """
     periodo_archivo = periodo_hint or normalizar_periodo_semestral(ruta.stem)
+
+    # Detección directa del formato HTML oficial `gridStyle` de MostrarResumenClasificaciones.aspx
+    cab = ruta.read_bytes()[:256].lstrip().lower()
+    if cab.startswith((b"<table", b"<html", b"<!doctype")) and b"gridstyle" in cab:
+        html_txt = ruta.read_text(encoding="utf-8", errors="replace")
+        df_grid = _parsear_gridstyle_sbs(html_txt, periodo_default=periodo_archivo or "DESCONOCIDO")
+        if df_grid is not None:
+            return df_grid
+
     tablas, fecha_doc = _leer_tablas_desde_archivo(ruta)
     registros: list[dict[str, Any]] = []
 

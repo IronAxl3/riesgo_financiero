@@ -63,6 +63,7 @@ _VALORES_INVALIDOS = {
     "SIN CLASIFICACION",
     "NO DISPONIBLE",
     "RETIRADA",
+    "RET",
     "SUSPENDIDA",
     "NO APLICA",
     "N.A.",
@@ -75,7 +76,8 @@ _PATRON_RATING_INSTITUCIONAL = re.compile(r"^([A-E])([+-])?(?:\s|\(|$|\*)")
 def estandarizar_calificacion_sbs(valor: object) -> str | None:
     """
     Estandariza una calificación oficial de fortaleza financiera SBS en `A+..E`.
-    Retorna `None` para valores vacíos, guiones, 'En proceso', 'Sin clasificación'
+    Normaliza modificadores `D+`/`D-` a `D` (escala de 11 niveles `A+..D, E`) y
+    retorna `None` para vacíos, guiones, 'RET', 'En proceso', 'Sin clasificación'
     o escalas de deuda de corto plazo (ej. 'CP-1', 'CLA-1', 'EQL-1').
     """
     if valor is None or (isinstance(valor, float) and np.isnan(valor)):
@@ -95,12 +97,16 @@ def estandarizar_calificacion_sbs(valor: object) -> str | None:
 
     s_compacto = re.sub(r"\s*\([^)]*\)\s*", "", s).replace("*", "").strip()
     s_compacto = re.sub(r"\s+", "", s_compacto)
+    if s_compacto in ("D+", "D-"):
+        return "D"
     if s_compacto in ESCALA_SBS_COMPLETA:
         return s_compacto
 
     m = _PATRON_RATING_INSTITUCIONAL.match(s)
     if m:
         etiqueta = f"{m.group(1)}{m.group(2) or ''}"
+        if etiqueta in ("D+", "D-"):
+            return "D"
         if etiqueta in ESCALA_SBS_COMPLETA:
             return etiqueta
     return None
