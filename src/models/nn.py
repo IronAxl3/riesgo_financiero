@@ -22,6 +22,7 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.decomposition import PCA
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
@@ -44,25 +45,54 @@ from src.validation.temporal_splits import (
 logger = logging.getLogger(__name__)
 
 
-def construir_mlp_tabular(n_features: int, n_clases: int, lr: float = 1e-3):
-    """MLP tabular con BatchNormalization y Dropout para clasificación multiclase."""
+def _ajustar_pca_fold(
+    X_tr: np.ndarray,
+    X_va: np.ndarray | None = None,
+    X_te: np.ndarray | None = None,
+    varianza: float = 0.95,
+    random_state: int = 42,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, PCA | None]:
+    """Ajusta `PCA(n_components=0.95)` exclusivamente sobre `X_tr` del fold y transforma val/test."""
+    if X_tr.shape[1] <= 1 or X_tr.shape[0] <= 1:
+        return X_tr, X_va, X_te, None
+
+    pca = PCA(n_components=varianza, svd_solver="full", random_state=random_state)
+    X_tr_p = pca.fit_transform(X_tr).astype(np.float32)
+    X_va_p = pca.transform(X_va).astype(np.float32) if X_va is not None else None
+    X_te_p = pca.transform(X_te).astype(np.float32) if X_te is not None else None
+    return X_tr_p, X_va_p, X_te_p, pca
+
+
+def construir_mlp_tabular(
+    n_features: int,
+    n_clases: int,
+    lr: float = 1.5e-3,
+    total_steps: int = 2000,
+    l2_reg: float = 1e-2,
+    weight_decay: float = 1e-2,
+):
+    """MLP tabular compacto con LayerNormalization, L2, Dropout y AdamW + CosineDecay."""
     from tensorflow import keras
 
+    reg = keras.regularizers.l2(l2_reg)
     entradas = keras.Input(shape=(n_features,), name="features_tabulares")
-    x = keras.layers.Dense(64, use_bias=False, name="mlp_dense_1")(entradas)
-    x = keras.layers.BatchNormalization(name="mlp_bn_1")(x)
+    x = keras.layers.Dense(64, kernel_regularizer=reg, name="mlp_dense_1")(entradas)
+    x = keras.layers.LayerNormalization(name="mlp_ln_1")(x)
     x = keras.layers.Activation("relu", name="mlp_act_1")(x)
-    x = keras.layers.Dropout(0.30, name="mlp_drop_1")(x)
+    x = keras.layers.Dropout(0.35, name="mlp_drop_1")(x)
 
-    x = keras.layers.Dense(32, use_bias=False, name="mlp_dense_2")(x)
-    x = keras.layers.BatchNormalization(name="mlp_bn_2")(x)
-    x = keras.layers.Activation("relu", name="mlp_act_2")(x)
-    x = keras.layers.Dropout(0.20, name="mlp_drop_2")(x)
+    x = keras.layers.Dense(32, activation="relu", kernel_regularizer=reg, name="mlp_dense_2")(x)
+    x = keras.layers.Dropout(0.25, name="mlp_drop_2")(x)
 
-    salida = keras.layers.Dense(n_clases, activation="softmax", name="clase")(x)
+    salida = keras.layers.Dense(n_clases, activation="softmax", kernel_regularizer=reg, name="clase")(x)
     modelo = keras.Model(inputs=entradas, outputs=salida, name="NN_MLP_Tabular")
+    lr_schedule = keras.optimizers.schedules.CosineDecay(
+        initial_learning_rate=lr,
+        decay_steps=max(1, int(total_steps)),
+        alpha=0.05,
+    )
     modelo.compile(
-        optimizer=keras.optimizers.Adam(learning_rate=lr),
+        optimizer=keras.optimizers.AdamW(learning_rate=lr_schedule, weight_decay=weight_decay),
         loss="sparse_categorical_crossentropy",
         metrics=["accuracy"],
     )
@@ -184,22 +214,54 @@ def entrenar_modelos_nn(
         sw_in_tr = calcular_sample_weights_balanceados(y_in_tr)
         sw_in_va = calcular_sample_weights_balanceados(y_in_va)
 
-        # ── 1. MLP Tabular (preprocesamiento y validación 100% dentro del train fold)
-        prep_tab = fit_transform_fold(X_tab_all[in_tr_idx], X_tab_all[in_va_idx], X_tab_all[te_idx])
+        # ── 1. MLP Tabular (PCA + LayerNorm + CosineDecay, validación y refit 100% dentro del train fold)
+        prep_in = fit_transform_fold(X_tab_all[in_tr_idx], X_tab_all[in_va_idx])
+        X_in_tr_p, X_in_va_p, _, _ = _ajustar_pca_fold(
+            prep_in["X_train"], prep_in["X_val"], random_state=random_state
+        )
+        steps_in = max(1, (len(in_tr_idx) // batch_size + 1) * max(epochs, 1))
         tf.keras.utils.set_random_seed(random_state + fold.fold_id)
-        mlp = construir_mlp_tabular(len(feature_cols), n_clases)
-        hist_mlp = mlp.fit(
-            prep_tab["X_train"],
+        mlp_val = construir_mlp_tabular(X_in_tr_p.shape[1], n_clases, total_steps=steps_in)
+        cb_es_mlp = [
+            tf.keras.callbacks.EarlyStopping(
+                monitor="val_loss",
+                mode="min",
+                patience=15,
+                restore_best_weights=True,
+                verbose=0,
+            )
+        ]
+        hist_mlp = mlp_val.fit(
+            X_in_tr_p,
             y_in_tr,
             sample_weight=sw_in_tr,
-            validation_data=(prep_tab["X_val"], y_in_va, sw_in_va),
+            validation_data=(X_in_va_p, y_in_va, sw_in_va),
             epochs=epochs,
             batch_size=batch_size,
-            callbacks=_callbacks_internos(),
+            callbacks=cb_es_mlp,
             verbose=0,
         )
-        probs_mlp = _normalizar_probs_keras(mlp(prep_tab["X_test"], training=False).numpy(), n_clases)
-        meta_mlp.append({"fold": fold.fold_id, "epocas": len(hist_mlp.history["loss"])})
+        best_ep = max(min(10, epochs), min(epochs, int(np.argmin(hist_mlp.history["val_loss"])) + 1))
+
+        # Reentrenar MLP en todo el pasado del fold (< test_periodo) usando `best_ep` de Fase A
+        prep_fold = fit_transform_fold(X_tab_all[tr_idx], X_test=X_tab_all[te_idx])
+        X_tr_p, _, X_te_p, _ = _ajustar_pca_fold(
+            prep_fold["X_train"], X_te=prep_fold["X_test"], random_state=random_state
+        )
+        sw_tr_full = calcular_sample_weights_balanceados(y_all[tr_idx])
+        steps_f = max(1, (len(tr_idx) // batch_size + 1) * best_ep)
+        tf.keras.utils.set_random_seed(random_state + fold.fold_id)
+        mlp_fold = construir_mlp_tabular(X_tr_p.shape[1], n_clases, total_steps=steps_f)
+        mlp_fold.fit(
+            X_tr_p,
+            y_all[tr_idx],
+            sample_weight=sw_tr_full,
+            epochs=best_ep,
+            batch_size=batch_size,
+            verbose=0,
+        )
+        probs_mlp = _normalizar_probs_keras(mlp_fold(X_te_p, training=False).numpy(), n_clases)
+        meta_mlp.append({"fold": fold.fold_id, "best_ep": best_ep, "n_pca": int(X_tr_p.shape[1])})
 
         # ── 2. LSTM Secuencial + Contexto Estático
         prep_seq = fit_transform_fold_3d(X_seq_all[in_tr_idx], X_seq_all[in_va_idx], X_seq_all[te_idx])
@@ -247,19 +309,53 @@ def entrenar_modelos_nn(
             sw_tr_f = calcular_sample_weights_balanceados(y_all[in_tr_f])
             sw_va_f = calcular_sample_weights_balanceados(y_all[in_va_f])
 
-            prep_tab_f = fit_transform_fold(X_tab_all[in_tr_f], X_tab_all[in_va_f])
+            prep_tab_in = fit_transform_fold(X_tab_all[in_tr_f], X_tab_all[in_va_f])
+            X_tr_fin_p, X_va_fin_p, _, _ = _ajustar_pca_fold(
+                prep_tab_in["X_train"], prep_tab_in["X_val"], random_state=random_state
+            )
+            steps_in_f = max(1, (len(in_tr_f) // batch_size + 1) * max(epochs, 1))
             tf.keras.utils.set_random_seed(random_state)
-            mlp_final = construir_mlp_tabular(len(feature_cols), n_clases)
-            mlp_final.fit(
-                prep_tab_f["X_train"], y_all[in_tr_f],
+            mlp_val_f = construir_mlp_tabular(X_tr_fin_p.shape[1], n_clases, total_steps=steps_in_f)
+            hist_f = mlp_val_f.fit(
+                X_tr_fin_p,
+                y_all[in_tr_f],
                 sample_weight=sw_tr_f,
-                validation_data=(prep_tab_f["X_val"], y_all[in_va_f], sw_va_f),
-                epochs=epochs, batch_size=batch_size, callbacks=_callbacks_internos(), verbose=0,
+                validation_data=(X_va_fin_p, y_all[in_va_f], sw_va_f),
+                epochs=epochs,
+                batch_size=batch_size,
+                callbacks=[
+                    tf.keras.callbacks.EarlyStopping(
+                        monitor="val_loss", mode="min", patience=15, restore_best_weights=True, verbose=0
+                    )
+                ],
+                verbose=0,
+            )
+            best_ep_final = max(min(10, epochs), min(epochs, int(np.argmin(hist_f.history["val_loss"])) + 1))
+
+            prep_tab_full = fit_transform_fold(X_tab_all)
+            X_full_p, _, _, pca_final = _ajustar_pca_fold(prep_tab_full["X_train"], random_state=random_state)
+            sw_full = calcular_sample_weights_balanceados(y_all)
+            steps_full = max(1, (len(y_all) // batch_size + 1) * best_ep_final)
+            tf.keras.utils.set_random_seed(random_state)
+            mlp_final = construir_mlp_tabular(X_full_p.shape[1], n_clases, total_steps=steps_full)
+            mlp_final.fit(
+                X_full_p,
+                y_all,
+                sample_weight=sw_full,
+                epochs=best_ep_final,
+                batch_size=batch_size,
+                verbose=0,
             )
             art_mlp = models_dir / f"modelo_nn_mlp_{regimen}.keras"
             mlp_final.save(art_mlp)
             joblib.dump(
-                {"imputer": prep_tab_f["imputer"], "scaler": prep_tab_f["scaler"], "feature_cols": feature_cols, "n_clases": n_clases},
+                {
+                    "imputer": prep_tab_full["imputer"],
+                    "scaler": prep_tab_full["scaler"],
+                    "pca": pca_final,
+                    "feature_cols": feature_cols,
+                    "n_clases": n_clases,
+                },
                 models_dir / f"prep_nn_mlp_{regimen}.joblib",
             )
 

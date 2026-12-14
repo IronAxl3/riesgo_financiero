@@ -25,8 +25,10 @@ build/
 # Scaler y encoders serializados
 *.joblib
 
-# Streamlit cache
+# Streamlit cache, pytest y jupyter
 .streamlit/
+.pytest_cache/
+.ipynb_checkpoints/
 
 # IDE
 .vscode/

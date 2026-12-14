@@ -6,6 +6,9 @@ Fuente única de configuración, rutas y constantes del proyecto de Riesgo Finan
 import re
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_RAW_DIR = ROOT_DIR / "data" / "raw"
 DATA_PROCESSED_DIR = ROOT_DIR / "data" / "processed"
@@ -15,11 +18,7 @@ REPORTS_DIR = ROOT_DIR / "reports"
 RAW_ESF_PATH = DATA_RAW_DIR / "dataset_sf_esf.csv"
 RAW_ER_PATH = DATA_RAW_DIR / "dataset_sf_er.csv"
 
-RATIOS_PATH = DATA_PROCESSED_DIR / "sbs_ratios.parquet"
-CLASIFICACIONES_PATH = DATA_PROCESSED_DIR / "sbs_clasificaciones.parquet"
 BCRP_MACRO_PATH = DATA_PROCESSED_DIR / "bcrp_macro.parquet"
-DATASET_PATH = DATA_PROCESSED_DIR / "dataset_lstm.parquet"
-HISTORIA_PATH = DATA_PROCESSED_DIR / "historia_entidades.parquet"
 FINANCIALS_CLEAN_PATH = DATA_PROCESSED_DIR / "sbs_financials_clean.parquet"
 CLASIF_RAW_PATH = DATA_PROCESSED_DIR / "sbs_clasificaciones_raw.parquet"
 TARGET_CLEAN_PATH = DATA_PROCESSED_DIR / "sbs_target_clean.parquet"
@@ -31,51 +30,25 @@ X_SEQ_RAW_PATH = DATA_PROCESSED_DIR / "X_seq_raw.npy"
 FEATURE_GROUPS_PATH = DATA_PROCESSED_DIR / "feature_groups.json"
 MAPEO_CLASES_TARGET_PATH = REPORTS_DIR / "mapeo_clases_target.json"
 
-SCALER_PATH = MODELS_DIR / "scaler.joblib"
-MODEL_LSTM_PATH = MODELS_DIR / "modelo_riesgo_lstm.keras"
-MODEL_GRU_PATH = MODELS_DIR / "modelo_riesgo_gru.keras"
-MODEL_CNN_PATH = MODELS_DIR / "modelo_riesgo_cnn1d.keras"
-MODEL_MLP_PATH = MODELS_DIR / "modelo_riesgo_mlp.keras"
-METRICS_PATH = MODELS_DIR / "metricas_modelos.json"
-
-MAPEO_ORDINAL: dict[str, int] = {
-    "A+": 1, "A": 2, "A-": 3,
-    "B+": 4, "B": 5, "B-": 6,
-    "C+": 7, "C": 8, "C-": 9,
-}
 MAPEO_ORDINAL_COMPLETO: dict[str, int] = {
     "A+": 1, "A": 2, "A-": 3,
     "B+": 4, "B": 5, "B-": 6,
     "C+": 7, "C": 8, "C-": 9,
     "D": 10, "E": 11,
 }
-CLASES_LABELS: list[str] = list(MAPEO_ORDINAL.keys())
-N_CLASES: int = len(CLASES_LABELS)
-
-FEATURES_MICRO: list[str] = [
-    "morosidad",
-    "liquidez_mn",
-    "liquidez_me",
-    "solvencia",
-    "roe",
-    "roa",
-]
-FEATURES_MACRO: list[str] = [
-    "pbi_real",
-    "inflacion_ipc",
-    "tipo_cambio",
-]
-FEATURES: list[str] = FEATURES_MICRO + FEATURES_MACRO
-N_FEATURES: int = len(FEATURES)
-N_TIMESTEPS: int = 5
-
-TARGET_CLASE: str = "clasificacion_ordinal"
-TARGET_CONT: str = "score_continuo"
 
 COLORES_CLASE: dict[str, str] = {
-    "A+": "#1a9850", "A": "#66bd63", "A-": "#a6d96a",
-    "B+": "#fdae61", "B": "#f46d43", "B-": "#d73027",
-    "C+": "#a50026", "C": "#7a0026", "C-": "#4d0020",
+    "A+/A": "#1a9850",
+    "A-": "#66bd63",
+    "B+": "#a6d96a",
+    "B": "#fdae61",
+    "B-": "#f46d43",
+    "C+/C/C-/D/E": "#d73027",
+}
+
+_MESES_MAP: dict[str, int] = {
+    "Ene": 1, "Feb": 2, "Mar": 3, "Abr": 4, "May": 5, "Jun": 6,
+    "Jul": 7, "Ago": 8, "Set": 9, "Sep": 9, "Oct": 10, "Nov": 11, "Dic": 12,
 }
 
 _PATRONES_TIPO_ENTIDAD = [
@@ -90,6 +63,29 @@ _PATRONES_TIPO_ENTIDAD = [
     ),
     (r"FINANCIER|MITSUI AUTO|\bSURGIR\b", "Financiera"),
 ]
+
+
+def formatear_periodo(p: object) -> str | float:
+    """Convierte 'Jul-2010' o '2010-7' al estándar ISO ordenable 'YYYY-MM' ('2010-07')."""
+    if pd.isna(p):
+        return np.nan
+    s = str(p).strip()
+    try:
+        partes = s.replace(".", "-").split("-")
+        if len(partes) != 2:
+            return np.nan
+        p0, p1 = partes[0].strip(), partes[1].strip()
+        if p0.isdigit() and len(p0) == 4:
+            anio = int(p0)
+            mes = int(p1) if p1.isdigit() else _MESES_MAP.get(p1[:3].capitalize(), 0)
+        else:
+            mes = _MESES_MAP.get(p0[:3].capitalize(), 0)
+            anio = int(p1)
+        if 1990 <= anio <= 2100 and 1 <= mes <= 12:
+            return f"{anio:04d}-{mes:02d}"
+    except (ValueError, TypeError, AttributeError):
+        return np.nan
+    return np.nan
 
 
 def inferir_tipo_entidad(empresa: str) -> str:

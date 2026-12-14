@@ -66,7 +66,7 @@ def ejecutar_entrenamiento_completo(
     reports_dir: Path = REPORTS_DIR,
     n_test_periodos: int = 8,
     ventana_rolling: int = 10,
-    regimen_rolling: str = "fundamentales",
+    regimen_rolling: str = "ambos",
     rf_estimators: int = 300,
     gbdt_estimators: int = 400,
     nn_epochs: int = 80,
@@ -110,11 +110,18 @@ def ejecutar_entrenamiento_completo(
         con_validacion_interna=False,
     )
 
-    escenarios = [
+    escenarios: list[tuple[str, str, list[str], list[Any]]] = [
         ("expanding", "fundamentales", groups["FEATURES_FUNDAMENTALES"], folds_exp),
         ("expanding", "completo", groups["FEATURES_COMPLETAS"], folds_exp),
-        ("rolling", regimen_rolling, groups["FEATURES_FUNDAMENTALES"] if regimen_rolling == "fundamentales" else groups["FEATURES_COMPLETAS"], folds_rol),
     ]
+    if regimen_rolling == "ambos":
+        escenarios.extend([
+            ("rolling", "fundamentales", groups["FEATURES_FUNDAMENTALES"], folds_rol),
+            ("rolling", "completo", groups["FEATURES_COMPLETAS"], folds_rol),
+        ])
+    else:
+        cols_rol = groups["FEATURES_FUNDAMENTALES"] if regimen_rolling == "fundamentales" else groups["FEATURES_COMPLETAS"]
+        escenarios.append(("rolling", regimen_rolling, cols_rol, folds_rol))
 
     resultados: list[ResultadoModelo] = []
     importancias: list[pd.DataFrame] = []
@@ -161,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--n-test-periodos", type=int, default=8, help="Cortes futuros de evaluación OOF.")
     parser.add_argument("--ventana-rolling", type=int, default=10, help="Semestres de ventana fija Rolling.")
-    parser.add_argument("--regimen-rolling", choices=("fundamentales", "completo"), default="fundamentales")
+    parser.add_argument("--regimen-rolling", choices=("ambos", "fundamentales", "completo"), default="ambos")
     parser.add_argument("--nn-epochs", type=int, default=80, help="Épocas máximas de MLP/LSTM.")
     args = parser.parse_args(argv)
 

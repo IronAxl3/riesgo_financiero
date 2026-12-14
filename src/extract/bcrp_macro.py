@@ -23,8 +23,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from src.config import BCRP_MACRO_PATH
-from src.data_sbs_ratios import formatear_periodo
+from src.config import BCRP_MACRO_PATH, formatear_periodo
 
 logger = logging.getLogger(__name__)
 

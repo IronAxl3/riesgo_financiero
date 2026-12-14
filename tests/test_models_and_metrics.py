@@ -17,6 +17,8 @@ from src.clean.entity_catalog import TIPOLOGIAS_VALIDAS
 from src.evaluation.metrics import calcular_metricas_bloque, evaluar_todos_los_oof
 from src.features.build_panel import COLS_ONEHOT_TIPO, FEATURES_HISTORIAL_RATING
 from src.models.linear import OrdinalFrankHallClassifier
+from src.models.nn import _ajustar_pca_fold
+from src.models.rf import TemperatureScaledClassifier
 from src.models.train_all import ejecutar_entrenamiento_completo
 
 
@@ -176,16 +178,16 @@ def test_pipeline_4_familias_y_evaluacion_completa_en_tmp(tmp_path: Path):
         reports_dir=reports_dir,
         n_test_periodos=2,
         ventana_rolling=8,
-        regimen_rolling="fundamentales",
+        regimen_rolling="ambos",
         rf_estimators=25,
         gbdt_estimators=25,
         nn_epochs=2,
         random_state=42,
     )
 
-    # 7 modelos × 3 escenarios (expanding fundamentales, expanding completo, rolling fundamentales) = 21
-    assert len(resultados) == 21
-    assert len(list(oof_dir.glob("oof_*.parquet"))) == 21
+    # 7 modelos × 4 escenarios (expanding/rolling × fundamentales/completo) = 28
+    assert len(resultados) == 28
+    assert len(list(oof_dir.glob("oof_*.parquet"))) == 28
     assert (reports_dir / "feature_importance.csv").exists()
     assert (models_dir / "modelo_linear_multinomial_fundamentales.joblib").exists()
     assert (models_dir / "modelo_linear_ordinal_fundamentales.joblib").exists()
@@ -203,14 +205,15 @@ def test_pipeline_4_familias_y_evaluacion_completa_en_tmp(tmp_path: Path):
         assert set(p_cols).issubset(set(r.df_oof.columns))
         assert np.allclose(r.df_oof[p_cols].sum(axis=1).to_numpy(), 1.0, atol=1e-5)
 
-    # Evaluar todos los OOF y validar reportes y PNGs
+    # Evaluar todos los OOF (28 modelos + 4 consensos = 32) y validar reportes y PNGs
     eval_res = evaluar_todos_los_oof(
         oof_dir=oof_dir,
         reports_dir=reports_dir,
         figures_dir=reports_dir / "figures",
         mapeo_path=mapeo_path,
     )
-    assert len(eval_res["globales"]) == 21
+    assert len(eval_res["globales"]) == 32
+    assert "Consenso_4Familias" in set(eval_res["globales"]["modelo"])
     assert set(eval_res["tipologia"]["tipo_entidad"].unique()) == set(TIPOLOGIAS_VALIDAS)
     assert (reports_dir / "metricas_globales.json").exists()
     assert (reports_dir / "metricas_globales.csv").exists()
@@ -219,7 +222,32 @@ def test_pipeline_4_familias_y_evaluacion_completa_en_tmp(tmp_path: Path):
     assert (reports_dir / "matrices_confusion.json").exists()
     assert (reports_dir / "figures" / "comparativa_por_tipologia.png").exists()
     assert (reports_dir / "figures" / "evolucion_temporal_macro_f1.png").exists()
+    assert (reports_dir / "figures" / "comparativa_expanding_vs_rolling.png").exists()
     assert (reports_dir / "figures" / "feature_importance_top15.png").exists()
+
+
+def test_temperature_scaled_y_pca_fold_invariante():
+    class _DummyEst:
+        classes_ = np.array([0, 1, 2])
+        feature_importances_ = np.array([0.5, 0.3, 0.2])
+
+        def predict_proba(self, X):
+            return np.tile([0.2, 0.5, 0.3], (len(X), 1))
+
+    cal = TemperatureScaledClassifier(_DummyEst(), n_clases=3, temperatura=0.5)
+    probs = cal.predict_proba(np.zeros((4, 3)))
+    assert probs.shape == (4, 3)
+    assert np.allclose(probs.sum(axis=1), 1.0)
+    assert np.all(cal.predict(np.zeros((4, 3))) == 1)
+
+    rng = np.random.default_rng(7)
+    X_tr = rng.normal(size=(50, 8))
+    X_te_a = rng.normal(size=(10, 8))
+    X_te_b = np.full((10, 8), 1e5)
+    tr_a, _, _, pca_a = _ajustar_pca_fold(X_tr, X_te=X_te_a, random_state=42)
+    tr_b, _, _, pca_b = _ajustar_pca_fold(X_tr, X_te=X_te_b, random_state=42)
+    assert np.allclose(tr_a, tr_b)
+    assert np.allclose(pca_a.components_, pca_b.components_)
 
 
 def test_train_all_rechaza_ejecucion_sin_panel_real(tmp_path: Path):

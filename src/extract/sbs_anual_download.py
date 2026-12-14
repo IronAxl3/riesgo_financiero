@@ -1,28 +1,24 @@
 """
-data_sbs_anual.py
+sbs_anual_download.py
 Descarga los reportes anuales de indicadores financieros que publica la SBS
 al cierre de diciembre para bancos, financieras, cajas municipales y cajas
 rurales.
 
-Este módulo es OPCIONAL y no forma parte del pipeline de entrenamiento:
-sirve para conservar y verificar los indicadores oficiales de cierre de año
-(morosidad, solvencia, ROE, ROA, liquidez, etc.) frente a los ratios
-calculados por `src.data_sbs_ratios`.
+Este módulo sirve para conservar y verificar los indicadores oficiales de cierre de año
+(morosidad, solvencia, ROE, ROA, liquidez, RCG, etc.) que luego parsea
+`src.extract.sbs_anual_parser`.
 
 Los archivos se guardan por defecto en `data/raw/sbs_anual/` con el nombre
 `{Tipo}_{Codigo}_di{Anio}.xls`, replicando la nomenclatura oficial de la SBS.
-
-Adaptado del script original de descarga anual de la SBS del equipo, con
-validación de archivos, reintentos y caché para evitar descargas repetidas.
 
 Nota: la SBS publica algunos años como XLSX aunque la URL y la extensión sean
 `.xls`; la validación acepta tanto la firma XLSX (ZIP) como la XLS antigua (OLE2).
 
 Uso:
-    python -m src.data_sbs_anual
-    python -m src.data_sbs_anual --desde 2012 --hasta 2025
-    python -m src.data_sbs_anual --tipos Banco Caja_Rural
-    python -m src.data_sbs_anual --salida /ruta/alternativa --forzar
+    python -m src.extract.sbs_anual_download
+    python -m src.extract.sbs_anual_download --desde 2012 --hasta 2025
+    python -m src.extract.sbs_anual_download --tipos Banco Caja_Rural
+    python -m src.extract.sbs_anual_download --salida /ruta/alternativa --forzar
 """
 
 from __future__ import annotations

@@ -110,6 +110,8 @@ def test_3_cero_columnas_target_o_futuro_en_features():
     assert comp.isdisjoint(prohibidas_target)
     assert fund.isdisjoint(set(FEATURES_HISTORIAL_RATING))
     assert set(FEATURES_HISTORIAL_RATING).issubset(comp)
+    assert {"tamano_log_activo_lag3m", "tamano_log_activo_lag6m", "tamano_log_activo_lag12m"}.isdisjoint(fund)
+    assert {"tamano_log_activo_lag0", "tamano_log_creditos_lag0", "crec_activos_12m", "crec_creditos_12m"}.issubset(fund)
 
 
 def test_4_imputer_y_scaler_de_fold_invariantes_a_test_2d_y_3d():

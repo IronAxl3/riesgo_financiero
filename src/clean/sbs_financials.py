@@ -28,8 +28,8 @@ from src.config import (
     RAW_ER_PATH,
     RAW_ESF_PATH,
     SBS_ANUAL_INDICADORES_PATH,
+    formatear_periodo,
 )
-from src.data_sbs_ratios import formatear_periodo
 
 logger = logging.getLogger(__name__)
 

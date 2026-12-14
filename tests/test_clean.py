@@ -136,12 +136,10 @@ def test_target_consolidation_regla_multiclasificadora_y_filtros():
     assert rep["entidades_no_matcheadas"] == []
 
 
-def test_data_sbs_target_sintetico_desactivado():
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        from src import data_sbs_target
+def test_data_sbs_target_sintetico_eliminado():
+    import importlib
+    from pathlib import Path
 
-    with pytest.raises(RuntimeError):
-        data_sbs_target.evaluar_secuencia_camel_sbs()
-    with pytest.raises(RuntimeError):
-        data_sbs_target.obtener_clasificaciones_sbs()
+    assert not Path("src/data_sbs_target.py").exists()
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("src.data_sbs_target")

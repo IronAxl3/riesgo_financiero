@@ -52,7 +52,6 @@ RATIOS_CON_LAGS: list[str] = [
     "liquidez_mn",
     "liquidez_me",
     "rcg_oficial",
-    "tamano_log_activo",
 ]
 
 RATIOS_ADICIONALES_CORTE: list[str] = [
@@ -62,6 +61,7 @@ RATIOS_ADICIONALES_CORTE: list[str] = [
     "eficiencia_operativa_ltm",
     "dolarizacion_creditos",
     "dolarizacion_depositos",
+    "tamano_log_activo",
     "tamano_log_creditos",
 ]
 

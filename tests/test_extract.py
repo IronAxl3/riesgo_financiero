@@ -107,15 +107,18 @@ def test_sbs_anual_parser_cubre_56_archivos_sin_totales(tmp_path: Path):
     assert df["rcg_pct"].isna().mean() < 0.05
 
 
-def test_data_bcrp_compatibilidad_deprecada():
-    with warnings.catch_warnings(record=True) as registro:
-        warnings.simplefilter("always")
-        import importlib
-        import src.data_bcrp as legacy_bcrp
+def test_modulos_extraccion_activos_y_legacy_eliminados():
+    import importlib
+    from src.extract.sbs_anual_download import TIPOS_SBS
 
-        importlib.reload(legacy_bcrp)
-        assert any(issubclass(w.category, DeprecationWarning) for w in registro)
-        assert list(legacy_bcrp.COLUMNAS_MACRO) == COLUMNAS_MACRO
+    assert not Path("src/data_bcrp.py").exists()
+    assert not Path("src/data_sbs_anual.py").exists()
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("src.data_bcrp")
+
+    mod_bcrp = importlib.import_module("src.extract.bcrp_macro")
+    assert list(mod_bcrp.COLUMNAS_MACRO) == COLUMNAS_MACRO
+    assert set(TIPOS_SBS.keys()) == {"Banco", "Financiera", "Caja_Municipal", "Caja_Rural"}
 
 
 def test_bcrp_macro_parquet_sin_clipping_ni_bfill():
