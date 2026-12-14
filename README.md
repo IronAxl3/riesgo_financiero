@@ -8,7 +8,6 @@ Sistema reproducible de ingeniería de datos y Machine Learning para predecir la
 
 - Hiron Axl Ortega Yucra
 - Cristian Josue Bernal Nuñez
-- Dylan Lúcar
 - Jefferson Vilcapoma
 
 ---
